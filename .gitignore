@@ -1,0 +1,14 @@
+# Build outputs & local artifacts (GitHub Actions builds clean release zips automatically)
+build/
+build-*/
+dist/
+third_party/
+out/
+*.user
+*.suo
+*.log
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
+CMakeUserPresets.json

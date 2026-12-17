@@ -1,0 +1,126 @@
+name: Build & Release VoxLock (Windows x64 & macOS Apple Silicon)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-apple-silicon:
+    name: macOS Apple Silicon (M-Series arm64) AU + VST3 + App
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Apple Silicon arm64)
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="11.0"
+
+      - name: Build AU, VST3, Standalone & DSP Tests
+        run: |
+          cmake --build build --config Release \
+            --target VoxLock_AU VoxLock_VST3 VoxLock_Standalone VoxLockDspTests \
+            --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Run Automated DSP Tests
+        run: ./build/VoxLockDspTests
+
+      - name: Ad-Hoc Sign & Package macOS Apple Silicon Release Zip
+        run: |
+          mkdir -p stage/VoxLock-macOS-AppleSilicon
+          cp -R build/VoxLock_artefacts/Release/AU/VoxLock.component stage/VoxLock-macOS-AppleSilicon/
+          cp -R build/VoxLock_artefacts/Release/VST3/VoxLock.vst3 stage/VoxLock-macOS-AppleSilicon/
+          cp -R build/VoxLock_artefacts/Release/Standalone/VoxLock.app stage/VoxLock-macOS-AppleSilicon/
+          cp README.md stage/VoxLock-macOS-AppleSilicon/
+          codesign --force --deep --sign - stage/VoxLock-macOS-AppleSilicon/VoxLock.component
+          codesign --force --deep --sign - stage/VoxLock-macOS-AppleSilicon/VoxLock.vst3
+          codesign --force --deep --sign - stage/VoxLock-macOS-AppleSilicon/VoxLock.app
+          mkdir -p release-assets
+          ditto -c -k --sequesterRsrc --keepParent stage/VoxLock-macOS-AppleSilicon release-assets/VoxLock-macOS-AppleSilicon-arm64-AU-VST3.zip
+          ls -lh release-assets/
+
+      - name: Upload macOS Apple Silicon Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxLock-macOS-AppleSilicon-arm64-AU-VST3
+          path: release-assets/VoxLock-macOS-AppleSilicon-arm64-AU-VST3.zip
+
+  build-windows-x64:
+    name: Windows x64 VST3 + Standalone
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (MSVC x64)
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build VST3, Standalone & DSP Tests
+        run: |
+          cmake --build build --config Release \
+            --target VoxLock_VST3 VoxLock_Standalone VoxLockDspTests \
+            --parallel
+
+      - name: Run Automated DSP Tests
+        run: .\build\Release\VoxLockDspTests.exe
+
+      - name: Package Windows x64 Release Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path stage/VoxLock-Windows-x64/dist/windows | Out-Null
+          Copy-Item -Recurse -Force build/VoxLock_artefacts/Release/VST3/VoxLock.vst3 stage/VoxLock-Windows-x64/dist/windows/VoxLock.vst3
+          Copy-Item -Force build/VoxLock_artefacts/Release/Standalone/VoxLock.exe stage/VoxLock-Windows-x64/dist/windows/VoxLock.exe
+          Copy-Item -Force install_vst3_windows.bat stage/VoxLock-Windows-x64/install_vst3_windows.bat
+          Copy-Item -Force README.md stage/VoxLock-Windows-x64/README.md
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Compress-Archive -Path stage/VoxLock-Windows-x64 -DestinationPath release-assets/VoxLock-Windows-x64-VST3.zip -Force
+          Get-ChildItem release-assets
+
+      - name: Upload Windows x64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxLock-Windows-x64-VST3
+          path: release-assets/VoxLock-Windows-x64-VST3.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [ build-macos-apple-silicon, build-windows-x64 ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download macOS Apple Silicon Build
+        uses: actions/download-artifact@v4
+        with:
+          name: VoxLock-macOS-AppleSilicon-arm64-AU-VST3
+          path: assets
+
+      - name: Download Windows x64 Build
+        uses: actions/download-artifact@v4
+        with:
+          name: VoxLock-Windows-x64-VST3
+          path: assets
+
+      - name: Create GitHub Release with Windows & macOS Builds
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "VoxLock ${{ github.ref_name }}"
+          body: |
+            ## VoxLock — Vocal Time, Pitch & Formant Alignment Plugin
+
+            ### Downloads
+            - **Windows x64 (VST3 + Standalone):** `VoxLock-Windows-x64-VST3.zip` — unzip and run `install_vst3_windows.bat` as Administrator (or copy `VoxLock.vst3` to `C:\Program Files\Common Files\VST3\`).
+            - **macOS Apple Silicon M1/M2/M3/M4 (AU `.component` + VST3 + Standalone `.app`):** `VoxLock-macOS-AppleSilicon-arm64-AU-VST3.zip` — unzip and copy:
+              - `VoxLock.component` → `~/Library/Audio/Plug-Ins/Components/`
+              - `VoxLock.vst3` → `~/Library/Audio/Plug-Ins/VST3/`
+              *(If macOS Gatekeeper flags an unsigned download from the internet, run `xattr -cr ~/Library/Audio/Plug-Ins/Components/VoxLock.component ~/Library/Audio/Plug-Ins/VST3/VoxLock.vst3` in Terminal.)*
+          files: |
+            assets/*.zip
