@@ -65,10 +65,7 @@ jobs:
         run: cmake -S . -B build -A x64
 
       - name: Build VST3, Standalone & DSP Tests
-        run: |
-          cmake --build build --config Release \
-            --target VoxLock_VST3 VoxLock_Standalone VoxLockDspTests \
-            --parallel
+        run: cmake --build build --config Release --target VoxLock_VST3 VoxLock_Standalone VoxLockDspTests --parallel
 
       - name: Run Automated DSP Tests
         run: .\build\Release\VoxLockDspTests.exe
