@@ -5,6 +5,7 @@
 #include "UI/VoxLookAndFeel.h"
 #include "UI/VoxKnob.h"
 #include "UI/WaveformAlignView.h"
+#include "UI/UpdateChecker.h"
 #include <array>
 
 class VoxLockAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -20,49 +21,68 @@ public:
 private:
     void timerCallback() override;
     void updateToolButtonStyles();
+    void updateViewModeStyles();
     void updateSlotButtonStyles();
+    void applyThemeSelection(int themeIndex);
+    void refreshUpdatePill();
 
     VoxLockAudioProcessor& processor;
     vox::VoxLookAndFeel lookAndFeel;
+    vox::UpdateChecker updateChecker { "2.0.0" };
+    vox::UpdateChecker::Status lastUpdateStatus { vox::UpdateChecker::Status::Idle };
     juce::TooltipWindow tooltipWindow { this, 500 };
 
     // Top Header Controls
+    juce::TextButton btnUpdate    { "v2.0.0" };
     juce::TextButton btnCapture   { "CAPTURE" };
     juce::TextButton btnPlay      { "PLAY" };
     juce::TextButton btnStop      { "STOP" };
-    juce::TextButton btnLoadGuide { "LOAD GUIDE" };
-    juce::TextButton btnLoadDub   { "LOAD DUB" };
-    juce::TextButton btnDemoVocal { "DEMO VOCAL" };
-    juce::TextButton btnExportWav { "EXPORT WAV" };
+    juce::TextButton btnUndo      { "UNDO" };
+    juce::TextButton btnRedo      { "REDO" };
+    juce::TextButton btnLoadGuide { "GUIDE" };
+    juce::TextButton btnLoadDub   { "DUB" };
+    juce::TextButton btnDemoVocal { "DEMO" };
+    juce::TextButton btnExportWav { "EXPORT" };
     juce::ComboBox   presetBox;
+    juce::ComboBox   themeBox;
 
-    // Multi-Dub Stack Tabs + Interactive Edit Tools
+    // Multi-Dub Stack Tabs, Process Group, Display Modes & Edit Tools
     std::array<juce::TextButton, VoxLockAudioProcessor::numDubSlots> slotButtons;
+    juce::TextButton btnGroupLink { "GROUP LINK" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> groupLinkAttach;
+
+    juce::TextButton btnViewWave   { "WAVEFORM" };
+    juce::TextButton btnViewEnergy { "ENERGY" };
+    juce::TextButton btnViewPitch  { "PITCH" };
+
     juce::TextButton btnToolPlayhead { "SCRUB" };
-    juce::TextButton btnToolSyncPin  { "+ SYNC PIN" };
+    juce::TextButton btnToolSyncPin  { "+ PIN" };
     juce::TextButton btnToolProtect  { "+ PROTECT" };
-    juce::TextButton btnClearPins    { "CLEAR PINS" };
-    juce::TextButton btnClearProtect { "CLEAR ZONES" };
+    juce::TextButton btnClearPins    { "CLR PINS" };
+    juce::TextButton btnClearProtect { "CLR ZONES" };
 
     // Centerpiece Multi-Lane Alignment View
     vox::WaveformAlignView waveformView;
 
-    // Bottom Control Deck: Card 1 (Timing & Guardrails)
-    vox::VoxKnob kTightness, kMaxShift, kWarpSmooth, kPhraseFlex;
+    // Bottom Control Deck: Card 1 (Timing & SmartAlign)
+    juce::TextButton btnSmartAlign { "SMART ALIGN" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> smartAlignAttach;
+    juce::ComboBox alignRuleBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> alignRuleAttach;
+    vox::VoxKnob kMaxTimingDiff, kTightness, kMaxShift, kWarpSmooth;
 
-    // Card 2 (Pitch & Formant)
+    // Card 2 (SmartPitch & Formant)
     juce::ComboBox pitchModeBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> pitchModeAttach;
     juce::TextButton btnFormantPreserve { "FORMANT LOCK" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> formantPresAttach;
-    vox::VoxKnob kPitchTight, kMaxPitch, kTranspose, kFormantShift;
+    vox::VoxKnob kMaxPitchDiff, kPitchTight, kTranspose, kFormantShift;
 
     // Card 3 (Output, Audition & Stats)
     juce::ComboBox auditionModeBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> auditionModeAttach;
     vox::VoxKnob kAlignMix, kOutGain, kGuideMon;
 
-    // Card Rectangles for painting sleek dark frames
     juce::Rectangle<int> cardTimingRect, cardPitchRect, cardOutputRect, statusBarRect;
 
     std::unique_ptr<juce::FileChooser> fileChooser;

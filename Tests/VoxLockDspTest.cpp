@@ -3,6 +3,7 @@
 #include <vector>
 #include "Parameters.h"
 #include "DSP/AlignmentEngine.h"
+#include "UI/UpdateChecker.h"
 
 namespace
 {
@@ -18,7 +19,6 @@ bool checkFinite(const juce::AudioBuffer<float>& buf)
     return true;
 }
 
-// Synthesize a harmonic vocal-like tone burst with crisp onset at startSec
 void addVocalBurst(juce::AudioBuffer<float>& buf, double sr, double startSec, double durSec, double f0Hz)
 {
     const int i0 = juce::jlimit(0, buf.getNumSamples() - 1, static_cast<int>(std::round(startSec * sr)));
@@ -40,7 +40,6 @@ void addVocalBurst(juce::AudioBuffer<float>& buf, double sr, double startSec, do
     }
 }
 
-// Find onset time (first sample exceeding 20% of peak inside search window)
 double detectOnsetSec(const juce::AudioBuffer<float>& buf, double sr, double winStartSec, double winEndSec)
 {
     const int i0 = juce::jlimit(0, buf.getNumSamples() - 1, static_cast<int>(std::round(winStartSec * sr)));
@@ -60,6 +59,25 @@ double detectOnsetSec(const juce::AudioBuffer<float>& buf, double sr, double win
     return winStartSec;
 }
 
+double measureAvgMidi(const juce::AudioBuffer<float>& buf, double sr, double startSec, double endSec)
+{
+    auto an = vox::FeatureAnalyzer::analyze(buf, sr);
+    const double hopSec = static_cast<double>(an.hopSamples) / sr;
+    double sum = 0.0;
+    int count = 0;
+    for (size_t i = 0; i < an.frames.size(); ++i)
+    {
+        const double t = static_cast<double>(i) * hopSec;
+        if (t < startSec || t > endSec) continue;
+        if (an.frames[i].voicing > 0.38f && an.frames[i].pitchMidi > 30.0f)
+        {
+            sum += an.frames[i].pitchMidi;
+            ++count;
+        }
+    }
+    return (count > 5) ? (sum / count) : 0.0;
+}
+
 } // namespace
 
 int main()
@@ -73,114 +91,226 @@ int main()
         else { std::cerr << "[FAIL] " << msg << "\n"; ++failures; }
     };
 
-    // TEST 1: Time Alignment Accuracy (Dub syllables shifted +85 ms late and -70 ms early -> aligned < 15 ms!)
+    // TEST 1: Core Time Alignment Accuracy (3 mistimed syllables)
     {
         const int N = static_cast<int>(sr * 2.2);
         juce::AudioBuffer<float> guide(2, N), dub(2, N);
         guide.clear();
         dub.clear();
 
-        // 3 vocal syllables in Guide at 0.30s, 0.95s, 1.55s
         addVocalBurst(guide, sr, 0.30, 0.32, 220.0);
         addVocalBurst(guide, sr, 0.95, 0.32, 261.6);
         addVocalBurst(guide, sr, 1.55, 0.34, 293.7);
 
-        // Mistimed Dub: +85ms late, -70ms early, +75ms late!
-        addVocalBurst(dub, sr, 0.385, 0.32, 220.0);
-        addVocalBurst(dub, sr, 0.880, 0.32, 261.6);
-        addVocalBurst(dub, sr, 1.625, 0.34, 293.7);
+        addVocalBurst(dub, sr, 0.385, 0.32, 220.0); // +85ms late
+        addVocalBurst(dub, sr, 0.880, 0.32, 261.6); // -70ms early
+        addVocalBurst(dub, sr, 1.625, 0.34, 293.7); // +75ms late
 
         vox::AlignmentSettings cfg;
+        cfg.smartAlign = true;
+        cfg.alignmentRule = 1;
+        cfg.maxTimingDiffMs = 0.0f;
         cfg.timingTightnessPct = 100.0f;
         cfg.maxShiftMs = 200.0f;
         cfg.warpSmoothMs = 25.0f;
-        cfg.phraseFlexPct = 0.0f;
-        cfg.pitchMode = 0; // Pure timing check first
+        cfg.pitchMode = 0;
 
         auto res = vox::AlignmentEngine::align(guide, dub, sr, cfg);
         assertCond(res.stats.valid, "AlignmentEngine produced valid result");
         assertCond(checkFinite(res.alignedAudio), "Aligned audio strictly finite (zero NaN/Inf)");
+        assertCond(!res.alignedEnergyDb.empty(), "Energy profile overlay data generated");
 
-        const double g1 = detectOnsetSec(guide, sr, 0.15, 0.60);
-        const double a1 = detectOnsetSec(res.alignedAudio, sr, 0.15, 0.60);
-        const double err1Ms = std::abs(a1 - g1) * 1000.0;
-
-        const double g2 = detectOnsetSec(guide, sr, 0.75, 1.25);
-        const double a2 = detectOnsetSec(res.alignedAudio, sr, 0.75, 1.25);
-        const double err2Ms = std::abs(a2 - g2) * 1000.0;
-
-        const double g3 = detectOnsetSec(guide, sr, 1.40, 1.95);
-        const double a3 = detectOnsetSec(res.alignedAudio, sr, 1.40, 1.95);
-        const double err3Ms = std::abs(a3 - g3) * 1000.0;
+        const double err1Ms = std::abs(detectOnsetSec(res.alignedAudio, sr, 0.15, 0.60) - detectOnsetSec(guide, sr, 0.15, 0.60)) * 1000.0;
+        const double err2Ms = std::abs(detectOnsetSec(res.alignedAudio, sr, 0.75, 1.25) - detectOnsetSec(guide, sr, 0.75, 1.25)) * 1000.0;
+        const double err3Ms = std::abs(detectOnsetSec(res.alignedAudio, sr, 1.40, 1.95) - detectOnsetSec(guide, sr, 1.40, 1.95)) * 1000.0;
 
         assertCond(err1Ms < 18.0, "Syllable 1 (+85ms late) aligned within 18ms (err=" + std::to_string(err1Ms) + " ms)");
         assertCond(err2Ms < 18.0, "Syllable 2 (-70ms early) aligned within 18ms (err=" + std::to_string(err2Ms) + " ms)");
         assertCond(err3Ms < 18.0, "Syllable 3 (+75ms late) aligned within 18ms (err=" + std::to_string(err3Ms) + " ms)");
     }
 
-    // TEST 2: Pitch Matching & Formant Preservation (Dub is -2.0 semitones flat -> matched within 25 cents!)
+    // TEST 2: SmartAlign Phrase-Island Matching (Guide has 3 phrases, Partial Dub only sings middle phrase!)
+    {
+        const int N = static_cast<int>(sr * 2.4);
+        juce::AudioBuffer<float> guide(2, N), dub(2, N);
+        guide.clear();
+        dub.clear();
+
+        addVocalBurst(guide, sr, 0.25, 0.32, 220.0);
+        addVocalBurst(guide, sr, 1.05, 0.35, 261.6);
+        addVocalBurst(guide, sr, 1.80, 0.32, 293.7);
+
+        // Partial Dub only has the middle phrase shifted +80 ms late
+        addVocalBurst(dub, sr, 1.13, 0.35, 261.6);
+
+        vox::AlignmentSettings cfg;
+        cfg.smartAlign = true;
+        cfg.maxTimingDiffMs = 0.0f;
+        cfg.timingTightnessPct = 100.0f;
+        cfg.maxShiftMs = 220.0f;
+        cfg.warpSmoothMs = 24.0f;
+        cfg.pitchMode = 0;
+
+        auto res = vox::AlignmentEngine::align(guide, dub, sr, cfg);
+        assertCond(checkFinite(res.alignedAudio), "SmartAlign partial dub strictly finite");
+        assertCond(res.stats.matchedPhrases >= 1, "SmartAlign detected matched phrase island (matched=" + std::to_string(res.stats.matchedPhrases) + ")");
+        const double errMidMs = std::abs(detectOnsetSec(res.alignedAudio, sr, 0.85, 1.45) - detectOnsetSec(guide, sr, 0.85, 1.45)) * 1000.0;
+        assertCond(errMidMs < 20.0, "SmartAlign locked middle phrase across missing outer phrases (err=" + std::to_string(errMidMs) + " ms)");
+    }
+
+    // TEST 3: Max Timing Difference Deadband (20 ms offset stays untouched with 45 ms deadband; 95 ms offset gets pulled in!)
+    {
+        const int N = static_cast<int>(sr * 1.4);
+        juce::AudioBuffer<float> guide(2, N), dubSmall(2, N), dubLarge(2, N);
+        guide.clear();
+        dubSmall.clear();
+        dubLarge.clear();
+
+        addVocalBurst(guide,    sr, 0.40,  0.40, 240.0);
+        addVocalBurst(dubSmall, sr, 0.42,  0.40, 240.0); // +20 ms (inside 45 ms deadband)
+        addVocalBurst(dubLarge, sr, 0.495, 0.40, 240.0); // +95 ms (outside 45 ms deadband)
+
+        vox::AlignmentSettings cfg;
+        cfg.smartAlign = true;
+        cfg.maxTimingDiffMs = 45.0f;
+        cfg.timingTightnessPct = 100.0f;
+        cfg.warpSmoothMs = 20.0f;
+        cfg.pitchMode = 0;
+
+        auto resSmall = vox::AlignmentEngine::align(guide, dubSmall, sr, cfg);
+        auto resLarge = vox::AlignmentEngine::align(guide, dubLarge, sr, cfg);
+
+        const double gOn  = detectOnsetSec(guide, sr, 0.25, 0.70);
+        const double sOn  = detectOnsetSec(resSmall.alignedAudio, sr, 0.25, 0.70);
+        const double lOn  = detectOnsetSec(resLarge.alignedAudio, sr, 0.25, 0.70);
+
+        const double smallOffsetMs = (sOn - gOn) * 1000.0;
+        const double largeOffsetMs = (lOn - gOn) * 1000.0;
+
+        assertCond(smallOffsetMs > 10.0 && smallOffsetMs < 32.0,
+                   "Max Timing Diff deadband preserved small +20ms human feel (out=" + std::to_string(smallOffsetMs) + " ms)");
+        assertCond(largeOffsetMs < 62.0,
+                   "Max Timing Diff pulled large +95ms error back toward 45ms boundary (out=" + std::to_string(largeOffsetMs) + " ms)");
+    }
+
+    // TEST 4: Pitch Matching + Formant Preservation (Match All Mode 1: -2.0 st flat -> matched within 30 ct)
     {
         const int N = static_cast<int>(sr * 1.2);
         juce::AudioBuffer<float> guide(2, N), dub(2, N);
         guide.clear();
         dub.clear();
 
-        // Guide = A3 (220 Hz), Dub = G3 (196 Hz, -2.0 semitones flat!)
-        addVocalBurst(guide, sr, 0.15, 0.85, 220.0);
-        addVocalBurst(dub,   sr, 0.15, 0.85, 196.0);
+        addVocalBurst(guide, sr, 0.15, 0.85, 220.0); // A3 (MIDI 57)
+        addVocalBurst(dub,   sr, 0.15, 0.85, 196.0); // G3 (MIDI 55, -200 ct)
 
         vox::AlignmentSettings cfg;
+        cfg.maxTimingDiffMs = 0.0f;
         cfg.timingTightnessPct = 100.0f;
-        cfg.pitchMode = 1; // Unison match
+        cfg.pitchMode = 1; // Match All to Guide
+        cfg.maxPitchDiffCents = 0.0f;
         cfg.pitchTightnessPct = 100.0f;
         cfg.maxPitchShiftSt = 6.0f;
         cfg.formantPreserve = true;
-        cfg.formantShiftSt = 0.0f;
 
         auto res = vox::AlignmentEngine::align(guide, dub, sr, cfg);
         assertCond(checkFinite(res.alignedAudio), "Pitch+Formant aligned audio strictly finite");
 
-        auto outAnalysis = vox::FeatureAnalyzer::analyze(res.alignedAudio, sr);
-        double midiSum = 0.0;
-        int count = 0;
-        for (size_t i = 35; i + 25 < outAnalysis.frames.size(); ++i)
-        {
-            if (outAnalysis.frames[i].voicing > 0.4f && outAnalysis.frames[i].pitchMidi > 30.0f)
-            {
-                midiSum += outAnalysis.frames[i].pitchMidi;
-                ++count;
-            }
-        }
-        const double avgMidi = (count > 0) ? (midiSum / count) : 0.0;
-        const double targetMidi = vox::hzToMidi(220.0f); // 57.0
-        const double pitchErrCents = std::abs(avgMidi - targetMidi) * 100.0;
-        assertCond(count > 10 && pitchErrCents < 30.0,
-                   "Pitch Match pulled -200ct flat vocal to Guide within 30ct (err=" + std::to_string(pitchErrCents) + " ct)");
+        const double avgMidi = measureAvgMidi(res.alignedAudio, sr, 0.35, 0.80);
+        const double errCt = std::abs(avgMidi - vox::hzToMidi(220.0f)) * 100.0;
+        assertCond(avgMidi > 40.0 && errCt < 30.0,
+                   "Match All pulled -200ct flat vocal to Guide within 30ct (err=" + std::to_string(errCt) + " ct)");
     }
 
-    // TEST 3: Protected Region Guardrail (keeps timing untouched inside protected region!)
+    // TEST 5: SmartPitch Mode 2 (Unison Only) vs Mode 3 (Unison + Auto-Tune Harmonies)
+    {
+        const int N = static_cast<int>(sr * 1.2);
+        juce::AudioBuffer<float> guide(2, N), dubHarm(2, N);
+        guide.clear();
+        dubHarm.clear();
+
+        // Guide = A3 (MIDI 57.0, 220 Hz)
+        // Harmony Dub = flat Major 3rd at MIDI 60.65 (35 cents flat of C#4 = MIDI 61.0)
+        const double guideHz = 220.0;
+        const double flatHarmHz = 440.0 * std::pow(2.0, (60.65 - 69.0) / 12.0);
+        addVocalBurst(guide,   sr, 0.15, 0.85, guideHz);
+        addVocalBurst(dubHarm, sr, 0.15, 0.85, flatHarmHz);
+
+        // Mode 2: SmartPitch Unison Only -> leaves the Major 3rd harmony untouched (~60.65), NEVER collapses to 57.0!
+        vox::AlignmentSettings cfgUnisonOnly;
+        cfgUnisonOnly.pitchMode = 2;
+        cfgUnisonOnly.maxPitchDiffCents = 0.0f;
+        cfgUnisonOnly.pitchTightnessPct = 100.0f;
+        cfgUnisonOnly.maxPitchShiftSt = 6.0f;
+        auto resU = vox::AlignmentEngine::align(guide, dubHarm, sr, cfgUnisonOnly);
+        const double midiU = measureAvgMidi(resU.alignedAudio, sr, 0.35, 0.80);
+        assertCond(std::abs(midiU - 60.65) < 0.25,
+                   "SmartPitch Unison Only left Major-3rd harmony untouched (midi=" + std::to_string(midiU) + ")");
+
+        // Mode 3: SmartPitch Unison + Tune Harmonies -> snaps flat 60.65 harmony cleanly to C#4 (61.0)!
+        vox::AlignmentSettings cfgTuneHarm = cfgUnisonOnly;
+        cfgTuneHarm.pitchMode = 3;
+        auto resH = vox::AlignmentEngine::align(guide, dubHarm, sr, cfgTuneHarm);
+        const double midiH = measureAvgMidi(resH.alignedAudio, sr, 0.35, 0.80);
+        assertCond(std::abs(midiH - 61.0) < 0.25,
+                   "SmartPitch Auto-Tune Harmonies snapped 60.65 flat 3rd to 61.0 without collapsing to unison (midi=" + std::to_string(midiH) + ")");
+    }
+
+    // TEST 6: Protected Regions (Timing Protection + Pitch-Only Protection!)
+    {
+        const int N = static_cast<int>(sr * 1.4);
+        juce::AudioBuffer<float> guide(2, N), dub(2, N);
+        guide.clear();
+        dub.clear();
+
+        addVocalBurst(guide, sr, 0.40, 0.45, 220.0); // A3 (57.0)
+        addVocalBurst(dub,   sr, 0.50, 0.45, 196.0); // +100ms late AND -200ct flat (55.0)
+
+        // ProtectMode::Both preserves original timing AND original pitch!
+        vox::AlignmentSettings cfg;
+        cfg.maxTimingDiffMs = 0.0f;
+        cfg.timingTightnessPct = 100.0f;
+        cfg.pitchMode = 1;
+        cfg.maxPitchDiffCents = 0.0f;
+        cfg.pitchTightnessPct = 100.0f;
+        cfg.protectedRegions.push_back({ 0.25, 1.10, vox::ProtectMode::Both });
+
+        auto res = vox::AlignmentEngine::align(guide, dub, sr, cfg);
+        const double timeDiffMs = std::abs(detectOnsetSec(res.alignedAudio, sr, 0.25, 0.90) - detectOnsetSec(dub, sr, 0.25, 0.90)) * 1000.0;
+        const double midiProt = measureAvgMidi(res.alignedAudio, sr, 0.62, 0.85);
+        assertCond(timeDiffMs < 15.0,
+                   "Protected Area (Both) preserved original timing (diff=" + std::to_string(timeDiffMs) + " ms)");
+        assertCond(std::abs(midiProt - 55.0) < 0.35,
+                   "Protected Area (Both) preserved original -200ct pitch (midi=" + std::to_string(midiProt) + ")");
+    }
+
+    // TEST 7: Sync Point Conflict Validation (crossed pins flagged invalid!)
     {
         const int N = static_cast<int>(sr * 1.5);
         juce::AudioBuffer<float> guide(2, N), dub(2, N);
         guide.clear();
         dub.clear();
-
-        addVocalBurst(guide, sr, 0.50, 0.35, 240.0);
-        addVocalBurst(dub,   sr, 0.60, 0.35, 240.0); // +100ms offset inside protected region
+        addVocalBurst(guide, sr, 0.25, 0.90, 220.0);
+        addVocalBurst(dub,   sr, 0.25, 0.90, 220.0);
 
         vox::AlignmentSettings cfg;
-        cfg.timingTightnessPct = 100.0f;
         cfg.pitchMode = 0;
-        cfg.protectedRegions.push_back({ 0.35, 1.05 });
+        cfg.syncPoints.push_back({ 0.40, 0.70, true });
+        cfg.syncPoints.push_back({ 0.80, 0.50, true }); // Crossed! dubTime goes backwards!
 
         auto res = vox::AlignmentEngine::align(guide, dub, sr, cfg);
-        const double dOnset = detectOnsetSec(dub, sr, 0.35, 0.90);
-        const double aOnset = detectOnsetSec(res.alignedAudio, sr, 0.35, 0.90);
-        const double preservedDiffMs = std::abs(aOnset - dOnset) * 1000.0;
-        assertCond(preservedDiffMs < 15.0,
-                   "Protected Region preserved original Dub timing (diff=" + std::to_string(preservedDiffMs) + " ms)");
+        assertCond(res.stats.invalidSyncPins >= 1,
+                   "Sync Point validation detected crossed pin conflict (invalid=" + std::to_string(res.stats.invalidSyncPins) + ")");
+        assertCond(checkFinite(res.alignedAudio), "Output remains strictly finite even with conflicting Sync Pins");
     }
 
-    std::cout << (failures == 0 ? "ALL VOXLOCK DSP TESTS PASSED!\n" : "VOXLOCK DSP TESTS FAILED: " + std::to_string(failures) + "\n");
+    // TEST 8: GitHub UpdateChecker SemVer comparison
+    {
+        assertCond(vox::UpdateChecker::isNewerVersion("v2.1.0", "2.0.0"),  "UpdateChecker: v2.1.0 > 2.0.0");
+        assertCond(vox::UpdateChecker::isNewerVersion("v2.0.1", "2.0.0"),  "UpdateChecker: v2.0.1 > 2.0.0");
+        assertCond(!vox::UpdateChecker::isNewerVersion("v2.0.0", "2.0.0"), "UpdateChecker: v2.0.0 == 2.0.0 (not newer)");
+        assertCond(!vox::UpdateChecker::isNewerVersion("v1.9.9", "2.0.0"), "UpdateChecker: v1.9.9 < 2.0.0");
+    }
+
+    std::cout << (failures == 0 ? "ALL VOXLOCK 2.0 DSP TESTS PASSED!\n" : "VOXLOCK 2.0 DSP TESTS FAILED: " + std::to_string(failures) + "\n");
     return failures;
 }

@@ -38,10 +38,17 @@ public:
             return plan;
 
         const double hop = static_cast<double>(dub.hopSamples);
-        const float pitchTight = juce::jlimit(0.0f, 1.0f, settings.pitchTightnessPct * 0.01f);
-        const float maxSt = juce::jlimit(0.5f, 12.0f, settings.maxPitchShiftSt);
+        const float pitchTight  = juce::jlimit(0.0f, 1.0f, settings.pitchTightnessPct * 0.01f);
+        const float maxSt       = juce::jlimit(0.5f, 12.0f, settings.maxPitchShiftSt);
+        const float deadbandSt  = juce::jlimit(0.0f, 1.0f, settings.maxPitchDiffCents * 0.01f);
 
-        // Compute raw per-frame target shift
+        auto applyDeadband = [deadbandSt](float diffSt) noexcept -> float
+        {
+            if (std::abs(diffSt) <= deadbandSt)
+                return 0.0f;
+            return (diffSt > 0.0f ? 1.0f : -1.0f) * (std::abs(diffSt) - deadbandSt);
+        };
+
         std::vector<float> rawShift(Ng, 0.0f);
         std::vector<float> voiceWeight(Ng, 0.0f);
 
@@ -66,26 +73,51 @@ public:
             if (df.voicing > 0.35f && df.pitchMidi > 20.0f)
             {
                 float targetDelta = 0.0f;
-                if (gf.voicing > 0.35f && gf.pitchMidi > 20.0f)
+                const bool guideVoiced = (gf.voicing > 0.35f && gf.pitchMidi > 20.0f);
+
+                if (settings.pitchMode == 1) // Match All to Guide
                 {
-                    if (settings.pitchMode == 1) // Unison Match
+                    if (guideVoiced)
                     {
                         float diff = gf.pitchMidi - df.pitchMidi;
-                        // Avoid octave-confusion leaps when matching unison
                         while (diff > 6.5f)  diff -= 12.0f;
                         while (diff < -6.5f) diff += 12.0f;
-                        targetDelta = diff * pitchTight + settings.transposeSt;
+                        targetDelta = applyDeadband(diff) * pitchTight + settings.transposeSt;
                     }
-                    else // Smart Harmony (target = Guide + Transpose)
+                    else
                     {
-                        float targetMidi = gf.pitchMidi + settings.transposeSt;
-                        float diff = targetMidi - df.pitchMidi;
-                        targetDelta = diff * pitchTight;
+                        targetDelta = settings.transposeSt;
                     }
                 }
-                else if (settings.pitchMode == 2)
+                else if (settings.pitchMode == 2) // SmartPitch: Unison Only (leaves 3rd/5th/octave harmonies untouched!)
                 {
-                    targetDelta = settings.transposeSt * pitchTight;
+                    if (guideVoiced)
+                    {
+                        const float rawDiff = gf.pitchMidi - df.pitchMidi;
+                        if (std::abs(rawDiff) <= 1.85f)
+                            targetDelta = applyDeadband(rawDiff) * pitchTight + settings.transposeSt;
+                        else
+                            targetDelta = settings.transposeSt; // Harmony note! Leave untouched!
+                    }
+                    else
+                    {
+                        targetDelta = settings.transposeSt;
+                    }
+                }
+                else // Mode 3: SmartPitch: Unison + Auto-Tune Harmonies!
+                {
+                    if (guideVoiced && std::abs(gf.pitchMidi - df.pitchMidi) <= 1.85f)
+                    {
+                        // Unison -> match Guide
+                        targetDelta = applyDeadband(gf.pitchMidi - df.pitchMidi) * pitchTight + settings.transposeSt;
+                    }
+                    else
+                    {
+                        // Non-unison harmony -> auto-tune cleanly to nearest chromatic semitone!
+                        const float nearestSemitone = std::round(df.pitchMidi);
+                        const float tuneDiff = nearestSemitone - df.pitchMidi;
+                        targetDelta = applyDeadband(tuneDiff) * pitchTight + settings.transposeSt;
+                    }
                 }
 
                 rawShift[i] = juce::jlimit(-maxSt, maxSt, targetDelta);
@@ -93,7 +125,42 @@ public:
             }
         }
 
-        // Smooth pitch shift curve over ~50 ms (5 frames) to avoid zipper/steps across voiced notes
+        // Apply Pitch Protected Regions (mode == Both || mode == PitchOnly) with smooth 40 ms raised-cosine slopes!
+        if (!settings.protectedRegions.empty())
+        {
+            const double fadeSec = 0.040;
+            for (size_t i = 0; i < Ng; ++i)
+            {
+                const double tSec = guide.frameToSec(i);
+                double keepFactor = 1.0;
+                for (const auto& reg : settings.protectedRegions)
+                {
+                    if (reg.mode == ProtectMode::TimingOnly) continue;
+                    const double rStart = juce::jmin(reg.startSec, reg.endSec);
+                    const double rEnd   = juce::jmax(reg.startSec, reg.endSec);
+                    if (rEnd - rStart < 0.01) continue;
+
+                    if (tSec >= rStart && tSec <= rEnd)
+                    {
+                        keepFactor = 0.0;
+                        break;
+                    }
+                    else if (tSec >= rStart - fadeSec && tSec < rStart)
+                    {
+                        const double u = (rStart - tSec) / fadeSec;
+                        keepFactor = juce::jmin(keepFactor, 0.5 - 0.5 * std::cos(juce::MathConstants<double>::pi * u));
+                    }
+                    else if (tSec > rEnd && tSec <= rEnd + fadeSec)
+                    {
+                        const double u = (tSec - rEnd) / fadeSec;
+                        keepFactor = juce::jmin(keepFactor, 0.5 - 0.5 * std::cos(juce::MathConstants<double>::pi * u));
+                    }
+                }
+                rawShift[i] *= static_cast<float>(keepFactor);
+            }
+        }
+
+        // Smooth pitch shift curve over ~50 ms to avoid steps across voiced notes
         double sumAbsCents = 0.0;
         int voicedCount = 0;
         for (size_t i = 0; i < Ng; ++i)

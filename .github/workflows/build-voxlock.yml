@@ -111,7 +111,15 @@ jobs:
         with:
           name: "VoxLock ${{ github.ref_name }}"
           body: |
-            ## VoxLock — Vocal Time, Pitch & Formant Alignment Plugin
+            ## VoxLock 2.0 — Vocal Time, SmartPitch & Formant Alignment Plugin
+
+            ### Highlights in v2.0.0
+            - **SmartAlign Phrase-Island Matching:** Automatically matches active vocal phrases across silence gaps & partial dubs.
+            - **Alignment Rules & Max Difference Deadbands:** 5 VocAlign-style Alignment Rules (`Low/Normal/High Flexibility`, `Max Compression`, `Max Expansion`) + true `Max Timing Diff (0–150 ms)` & `Max Pitch Diff (0–100 ct)` deadbands.
+            - **SmartPitch Unison vs Harmony Engine:** Auto-separates unison doubles from harmonies (`Unison Only` or `Unison + Auto-Tune Harmonies`) with cepstral **Formant Lock**.
+            - **Process Group Link + Undo/Redo:** Link all 4 Dub slots (`GROUP LINK`) and step freely through parameter/pin/zone history.
+            - **3 Live Visual Views & Interactive Guardrails:** `WAVEFORM` (with Guide Gold outline overlay), `ENERGY` (Guide/Dub/Aligned dB overlay), `PITCH` (semitone grid), validated Sync Pins with conflict warnings, and right-click Protected Areas (`Timing+Pitch` / `Timing Only` / `Pitch Only`).
+            - **3 Live Themes + Auto Update Sniffer:** Switch between *Obsidian Neon*, *Arctic White*, and *Blood Metal*, with automatic GitHub Release update detection.
 
             ### Downloads
             - **Windows x64 (VST3 + Standalone):** `VoxLock-Windows-x64-VST3.zip` — unzip and run `install_vst3_windows.bat` as Administrator (or copy `VoxLock.vst3` to `C:\Program Files\Common Files\VST3\`).

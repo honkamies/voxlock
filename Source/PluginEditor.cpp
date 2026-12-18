@@ -4,21 +4,34 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     : AudioProcessorEditor(&p),
       processor(p),
       waveformView(p),
-      kTightness(p.getAPVTS(), vox::ParamID::timingTightness, "TIGHTNESS", vox::Colors::dubCyan),
-      kMaxShift(p.getAPVTS(), vox::ParamID::maxShiftMs, "MAX SHIFT", vox::Colors::dubCyan),
-      kWarpSmooth(p.getAPVTS(), vox::ParamID::warpSmoothMs, "SMOOTH", vox::Colors::dubCyan),
-      kPhraseFlex(p.getAPVTS(), vox::ParamID::phraseFlex, "PHRASE FLEX", vox::Colors::protectGreen),
-      kPitchTight(p.getAPVTS(), vox::ParamID::pitchTightness, "PITCH MATCH", vox::Colors::pitchViolet),
-      kMaxPitch(p.getAPVTS(), vox::ParamID::maxPitchShiftSt, "MAX PITCH", vox::Colors::pitchViolet),
-      kTranspose(p.getAPVTS(), vox::ParamID::transposeSt, "HARMONY", vox::Colors::pitchViolet),
-      kFormantShift(p.getAPVTS(), vox::ParamID::formantShiftSt, "FORMANT", vox::Colors::pitchViolet),
-      kAlignMix(p.getAPVTS(), vox::ParamID::alignMix, "ALIGN MIX", vox::Colors::guideGold),
-      kOutGain(p.getAPVTS(), vox::ParamID::outputGainDb, "OUT GAIN", vox::Colors::guideGold),
-      kGuideMon(p.getAPVTS(), vox::ParamID::guideMonitorDb, "GUIDE MON", vox::Colors::guideGold)
+      kMaxTimingDiff(p.getAPVTS(), vox::ParamID::maxTimingDiffMs, "MAX DIFF",  []() { return vox::Colors::protectGreen(); }),
+      kTightness    (p.getAPVTS(), vox::ParamID::timingTightness, "TIGHTNESS", []() { return vox::Colors::dubCyan(); }),
+      kMaxShift     (p.getAPVTS(), vox::ParamID::maxShiftMs,      "MAX SHIFT", []() { return vox::Colors::dubCyan(); }),
+      kWarpSmooth   (p.getAPVTS(), vox::ParamID::warpSmoothMs,    "SMOOTH",    []() { return vox::Colors::dubCyan(); }),
+      kMaxPitchDiff (p.getAPVTS(), vox::ParamID::maxPitchDiffCents, "MAX DIFF", []() { return vox::Colors::protectGreen(); }),
+      kPitchTight   (p.getAPVTS(), vox::ParamID::pitchTightness,    "STRENGTH", []() { return vox::Colors::pitchViolet(); }),
+      kTranspose    (p.getAPVTS(), vox::ParamID::transposeSt,       "HARMONY",  []() { return vox::Colors::pitchViolet(); }),
+      kFormantShift (p.getAPVTS(), vox::ParamID::formantShiftSt,    "FORMANT",  []() { return vox::Colors::pitchViolet(); }),
+      kAlignMix     (p.getAPVTS(), vox::ParamID::alignMix,          "ALIGN MIX", []() { return vox::Colors::guideGold(); }),
+      kOutGain      (p.getAPVTS(), vox::ParamID::outputGainDb,      "OUT GAIN",  []() { return vox::Colors::guideGold(); }),
+      kGuideMon     (p.getAPVTS(), vox::ParamID::guideMonitorDb,    "GUIDE MON", []() { return vox::Colors::guideGold(); })
 {
+    vox::applyThemeColors(static_cast<vox::ThemeId>(processor.getSelectedThemeIndex()));
+    lookAndFeel.refreshThemeColours();
     setLookAndFeel(&lookAndFeel);
 
-    // Header Transport & File Buttons
+    // GitHub Update Sniffer Pill
+    btnUpdate.setTooltip("Checks GitHub Releases (honkamies/voxlock) for updates - click to open or re-check");
+    btnUpdate.onClick = [this]()
+    {
+        if (updateChecker.getStatus() == vox::UpdateChecker::Status::UpdateAvailable)
+            juce::URL(updateChecker.getReleaseUrl()).launchInDefaultBrowser();
+        else
+            updateChecker.checkAsync();
+    };
+    addAndMakeVisible(btnUpdate);
+
+    // Header Transport & Undo/Redo
     btnCapture.setTooltip("Arm Sidechain Capture (Dub on Track, Guide on Sidechain bus)");
     btnCapture.onClick = [this]() { processor.toggleCapture(); };
     addAndMakeVisible(btnCapture);
@@ -30,6 +43,15 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     btnStop.onClick = [this]() { processor.stopAuditionPlay(); };
     addAndMakeVisible(btnStop);
 
+    btnUndo.setTooltip("Undo last parameter, Sync Pin, or Protected Area change");
+    btnUndo.onClick = [this]() { processor.performUndo(); };
+    addAndMakeVisible(btnUndo);
+
+    btnRedo.setTooltip("Redo last undone change");
+    btnRedo.onClick = [this]() { processor.performRedo(); };
+    addAndMakeVisible(btnRedo);
+
+    // File I/O & Demo
     btnLoadGuide.setTooltip("Load a Guide reference WAV/AIFF/FLAC file");
     btnLoadGuide.onClick = [this]()
     {
@@ -56,16 +78,15 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     };
     addAndMakeVisible(btnLoadDub);
 
-    btnDemoVocal.setTooltip("Generate a built-in mistimed Guide + Dub vocal demo and align it immediately");
-    btnDemoVocal.setColour(juce::TextButton::buttonColourId, vox::Colors::guideGold.withAlpha(0.18f));
-    btnDemoVocal.setColour(juce::TextButton::textColourOffId, vox::Colors::guideGold.brighter(0.2f));
+    btnDemoVocal.setTooltip("Load built-in Guide + Unison Dub (Slot 1) + Harmony Dub (Slot 2) to audition SmartAlign & SmartPitch");
     btnDemoVocal.onClick = [this]() { processor.loadDemoVocalTakes(); };
     addAndMakeVisible(btnDemoVocal);
 
     btnExportWav.setTooltip("Export the aligned Dub audio to a 24-bit WAV file");
     btnExportWav.onClick = [this]()
     {
-        fileChooser = std::make_unique<juce::FileChooser>("Export Aligned Vocal WAV", juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile("VoxLock_Aligned.wav"), "*.wav");
+        fileChooser = std::make_unique<juce::FileChooser>("Export Aligned Vocal WAV",
+            juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile("VoxLock_Aligned.wav"), "*.wav");
         fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
             [this](const juce::FileChooser& fc)
             {
@@ -87,9 +108,20 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     };
     addAndMakeVisible(presetBox);
 
+    // Live Theme Selector
+    themeBox.addItemList(vox::getThemeNames(), 1);
+    themeBox.setSelectedId(processor.getSelectedThemeIndex() + 1, juce::dontSendNotification);
+    themeBox.setTooltip("Switch UI theme live: Dark Obsidian Neon, Light Arctic White, or Pitch-Black Blood Metal");
+    themeBox.onChange = [this]()
+    {
+        const int idx = themeBox.getSelectedId() - 1;
+        if (idx >= 0) applyThemeSelection(idx);
+    };
+    addAndMakeVisible(themeBox);
+
     // Multi-Dub Stack Tabs
     const char* slotLabels[VoxLockAudioProcessor::numDubSlots] = {
-        "DUB 1  Lead Dbl", "DUB 2  Double R", "DUB 3  Harm Low", "DUB 4  Harm High"
+        "DUB 1  Unison", "DUB 2  Harm/R", "DUB 3  Stack 3", "DUB 4  Stack 4"
     };
     for (int i = 0; i < VoxLockAudioProcessor::numDubSlots; ++i)
     {
@@ -103,49 +135,80 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
         addAndMakeVisible(btn);
     }
 
+    // Process Group Link Toggle
+    btnGroupLink.setClickingTogglesState(true);
+    btnGroupLink.setTooltip("Process Group: when ON, alignment tweaks re-align all loaded Dub slots (Dub 1-4) simultaneously");
+    addAndMakeVisible(btnGroupLink);
+    groupLinkAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.getAPVTS(), vox::ParamID::groupLink, btnGroupLink);
+
+    // Display Mode Switcher (Waveform / Energy Profile / Pitch Focus)
+    btnViewWave.onClick   = [this]() { waveformView.setDisplayMode(vox::WaveformAlignView::DisplayMode::Waveform); updateViewModeStyles(); };
+    btnViewEnergy.onClick = [this]() { waveformView.setDisplayMode(vox::WaveformAlignView::DisplayMode::Energy);   updateViewModeStyles(); };
+    btnViewPitch.onClick  = [this]() { waveformView.setDisplayMode(vox::WaveformAlignView::DisplayMode::Pitch);    updateViewModeStyles(); };
+    btnViewWave.setTooltip("3-Lane Waveform view with Guide Gold outline superimposed over Aligned Dub");
+    btnViewEnergy.setTooltip("VocAlign-style Energy Profile overlay comparing Guide, Raw Dub, and Aligned dB contours");
+    btnViewPitch.setTooltip("Expanded SmartPitch Contour view showing unison vs harmony note tracking");
+    for (auto* b : { &btnViewWave, &btnViewEnergy, &btnViewPitch })
+        addAndMakeVisible(b);
+
     // Interactive Waveform Editing Tools
-    btnToolPlayhead.onClick = [this]() { waveformView.setEditTool(vox::WaveformAlignView::EditTool::Playhead); updateToolButtonStyles(); };
-    btnToolSyncPin.onClick  = [this]() { waveformView.setEditTool(vox::WaveformAlignView::EditTool::SyncPin);  updateToolButtonStyles(); };
+    btnToolPlayhead.onClick = [this]() { waveformView.setEditTool(vox::WaveformAlignView::EditTool::Playhead);    updateToolButtonStyles(); };
+    btnToolSyncPin.onClick  = [this]() { waveformView.setEditTool(vox::WaveformAlignView::EditTool::SyncPin);     updateToolButtonStyles(); };
     btnToolProtect.onClick  = [this]() { waveformView.setEditTool(vox::WaveformAlignView::EditTool::ProtectZone); updateToolButtonStyles(); };
     btnClearPins.onClick    = [this]() { processor.clearSyncPoints(); };
     btnClearProtect.onClick = [this]() { processor.clearProtectedRegions(); };
-    btnToolSyncPin.setTooltip("Click & drag from Guide to Dub to lock a Sync Point (or Alt+Drag anytime)");
-    btnToolProtect.setTooltip("Drag across waveform to protect phrasing/vibrato from warping (or Shift+Drag anytime)");
-
+    btnToolSyncPin.setTooltip("Drag from Guide to Dub to lock a Sync Point (Alt+Drag anytime; Right-Click removes nearest)");
+    btnToolProtect.setTooltip("Drag across waveform to protect phrasing or pitch (Right-Click zone to choose Timing/Pitch/Both)");
     for (auto* b : { &btnToolPlayhead, &btnToolSyncPin, &btnToolProtect, &btnClearPins, &btnClearProtect })
         addAndMakeVisible(b);
 
     addAndMakeVisible(waveformView);
 
-    // Control Deck Knobs & Combos
-    for (auto* k : { &kTightness, &kMaxShift, &kWarpSmooth, &kPhraseFlex,
-                     &kPitchTight, &kMaxPitch, &kTranspose, &kFormantShift,
-                     &kAlignMix, &kOutGain, &kGuideMon })
-        addAndMakeVisible(k);
+    // Control Deck Card 1: SmartAlign & Alignment Rule
+    btnSmartAlign.setClickingTogglesState(true);
+    btnSmartAlign.setTooltip("SmartAlign: detects active phrase islands so partial dubs or extra guide phrases align without stretching across silence");
+    addAndMakeVisible(btnSmartAlign);
+    smartAlignAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.getAPVTS(), vox::ParamID::smartAlign, btnSmartAlign);
 
+    alignRuleBox.addItemList(vox::getAlignmentRuleNames(), 1);
+    alignRuleBox.setTooltip("VocAlign Alignment Rules: Low/Normal/High Flexibility, Max Compression, or Max Expansion");
+    addAndMakeVisible(alignRuleBox);
+    alignRuleAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        processor.getAPVTS(), vox::ParamID::alignmentRule, alignRuleBox);
+
+    // Control Deck Card 2: SmartPitch & Formant Lock
     pitchModeBox.addItemList(vox::getPitchModeNames(), 1);
+    pitchModeBox.setTooltip("SmartPitch automatically detects unison notes vs intentional harmonies");
     addAndMakeVisible(pitchModeBox);
     pitchModeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         processor.getAPVTS(), vox::ParamID::pitchMode, pitchModeBox);
 
     btnFormantPreserve.setClickingTogglesState(true);
-    btnFormantPreserve.setColour(juce::TextButton::buttonOnColourId, vox::Colors::pitchViolet.withAlpha(0.30f));
-    btnFormantPreserve.setColour(juce::TextButton::textColourOnId, vox::Colors::pitchViolet.brighter(0.25f));
+    btnFormantPreserve.setTooltip("Preserve vocal tract formants when shifting pitch to avoid chipmunk/monster coloration");
     addAndMakeVisible(btnFormantPreserve);
     formantPresAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor.getAPVTS(), vox::ParamID::formantPreserve, btnFormantPreserve);
 
+    // Control Deck Card 3: Audition Mode
     auditionModeBox.addItemList(vox::getAuditionModeNames(), 1);
     addAndMakeVisible(auditionModeBox);
     auditionModeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         processor.getAPVTS(), vox::ParamID::auditionMode, auditionModeBox);
 
-    updateSlotButtonStyles();
-    updateToolButtonStyles();
+    for (auto* k : { &kMaxTimingDiff, &kTightness, &kMaxShift, &kWarpSmooth,
+                     &kMaxPitchDiff, &kPitchTight, &kTranspose, &kFormantShift,
+                     &kAlignMix, &kOutGain, &kGuideMon })
+        addAndMakeVisible(k);
+
+    applyThemeSelection(processor.getSelectedThemeIndex());
+    refreshUpdatePill();
+    updateChecker.checkAsync();
 
     setResizable(true, true);
-    setResizeLimits(1060, 680, 1800, 1100);
-    setSize(1260, 780);
+    setResizeLimits(1140, 700, 1850, 1150);
+    setSize(1320, 800);
 
     startTimerHz(30);
 }
@@ -156,87 +219,182 @@ VoxLockAudioProcessorEditor::~VoxLockAudioProcessorEditor()
     setLookAndFeel(nullptr);
 }
 
+void VoxLockAudioProcessorEditor::applyThemeSelection(int themeIndex)
+{
+    processor.setSelectedThemeIndex(themeIndex);
+    vox::applyThemeColors(static_cast<vox::ThemeId>(juce::jlimit(0, 2, themeIndex)));
+    lookAndFeel.refreshThemeColours();
+    sendLookAndFeelChange();
+
+    const bool isLight = vox::currentTheme().isLight;
+    auto styleAccentToggle = [isLight](juce::TextButton& b, juce::Colour col)
+    {
+        b.setColour(juce::TextButton::buttonColourId,   vox::Colors::bgPanelLight());
+        b.setColour(juce::TextButton::buttonOnColourId, col.withAlpha(isLight ? 0.20f : 0.28f));
+        b.setColour(juce::TextButton::textColourOffId,  vox::Colors::textMuted());
+        b.setColour(juce::TextButton::textColourOnId,   isLight ? col.darker(0.20f) : col.brighter(0.25f));
+    };
+
+    styleAccentToggle(btnSmartAlign,      vox::Colors::dubCyan());
+    styleAccentToggle(btnFormantPreserve, vox::Colors::pitchViolet());
+    styleAccentToggle(btnGroupLink,       vox::Colors::protectGreen());
+
+    btnDemoVocal.setColour(juce::TextButton::buttonColourId,  vox::Colors::guideGold().withAlpha(isLight ? 0.16f : 0.20f));
+    btnDemoVocal.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::guideGold().darker(0.25f) : vox::Colors::guideGold().brighter(0.22f));
+
+    for (auto* b : { &btnLoadGuide, &btnLoadDub, &btnExportWav, &btnStop, &btnUndo, &btnRedo, &btnClearPins, &btnClearProtect })
+    {
+        b->setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
+        b->setColour(juce::TextButton::textColourOffId, vox::Colors::textPrimary());
+    }
+
+    for (auto* k : { &kMaxTimingDiff, &kTightness, &kMaxShift, &kWarpSmooth,
+                     &kMaxPitchDiff, &kPitchTight, &kTranspose, &kFormantShift,
+                     &kAlignMix, &kOutGain, &kGuideMon })
+        k->refreshTheme();
+
+    updateSlotButtonStyles();
+    updateViewModeStyles();
+    updateToolButtonStyles();
+    refreshUpdatePill();
+    repaint();
+}
+
+void VoxLockAudioProcessorEditor::refreshUpdatePill()
+{
+    const auto st = updateChecker.getStatus();
+    const bool isLight = vox::currentTheme().isLight;
+
+    if (st == vox::UpdateChecker::Status::UpdateAvailable)
+    {
+        const auto tag = updateChecker.getLatestTag();
+        btnUpdate.setButtonText("UPDATE " + tag);
+        btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::guideGold().withAlpha(isLight ? 0.24f : 0.30f));
+        btnUpdate.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::guideGold().darker(0.30f) : vox::Colors::guideGold().brighter(0.25f));
+    }
+    else if (st == vox::UpdateChecker::Status::UpToDate)
+    {
+        btnUpdate.setButtonText("v2.0.0 OK");
+        btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::protectGreen().withAlpha(isLight ? 0.15f : 0.18f));
+        btnUpdate.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::protectGreen().darker(0.22f) : vox::Colors::protectGreen().brighter(0.20f));
+    }
+    else if (st == vox::UpdateChecker::Status::Checking)
+    {
+        btnUpdate.setButtonText("v2.0.0 ...");
+        btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
+        btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textMuted());
+    }
+    else
+    {
+        btnUpdate.setButtonText("v2.0.0");
+        btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
+        btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textDim());
+    }
+}
+
 void VoxLockAudioProcessorEditor::updateSlotButtonStyles()
 {
     const int active = processor.getActiveDubSlot();
+    const bool isLight = vox::currentTheme().isLight;
     for (int i = 0; i < VoxLockAudioProcessor::numDubSlots; ++i)
     {
         auto& b = slotButtons[static_cast<size_t>(i)];
         const bool on = (i == active);
         b.setToggleState(on, juce::dontSendNotification);
-        b.setColour(juce::TextButton::buttonColourId, on ? vox::Colors::dubCyan.withAlpha(0.22f) : vox::Colors::bgPanel);
-        b.setColour(juce::TextButton::textColourOffId, on ? vox::Colors::dubCyan.brighter(0.2f) : vox::Colors::textMuted);
+        b.setColour(juce::TextButton::buttonColourId,  on ? vox::Colors::dubCyan().withAlpha(isLight ? 0.18f : 0.22f) : vox::Colors::bgPanel());
+        b.setColour(juce::TextButton::textColourOffId, on ? (isLight ? vox::Colors::dubCyan().darker(0.20f) : vox::Colors::dubCyan().brighter(0.2f)) : vox::Colors::textMuted());
     }
+}
+
+void VoxLockAudioProcessorEditor::updateViewModeStyles()
+{
+    const auto mode = waveformView.getDisplayMode();
+    const bool isLight = vox::currentTheme().isLight;
+    auto style = [isLight](juce::TextButton& b, bool on, juce::Colour col)
+    {
+        b.setToggleState(on, juce::dontSendNotification);
+        b.setColour(juce::TextButton::buttonColourId,  on ? col.withAlpha(isLight ? 0.18f : 0.24f) : vox::Colors::bgPanelLight());
+        b.setColour(juce::TextButton::textColourOffId, on ? (isLight ? col.darker(0.20f) : col.brighter(0.25f)) : vox::Colors::textMuted());
+    };
+    style(btnViewWave,   mode == vox::WaveformAlignView::DisplayMode::Waveform, vox::Colors::dubCyan());
+    style(btnViewEnergy, mode == vox::WaveformAlignView::DisplayMode::Energy,   vox::Colors::guideGold());
+    style(btnViewPitch,  mode == vox::WaveformAlignView::DisplayMode::Pitch,    vox::Colors::pitchViolet());
 }
 
 void VoxLockAudioProcessorEditor::updateToolButtonStyles()
 {
     const auto mode = waveformView.getEditTool();
-    auto style = [](juce::TextButton& b, bool on, juce::Colour col)
+    const bool isLight = vox::currentTheme().isLight;
+    auto style = [isLight](juce::TextButton& b, bool on, juce::Colour col)
     {
         b.setToggleState(on, juce::dontSendNotification);
-        b.setColour(juce::TextButton::buttonColourId, on ? col.withAlpha(0.24f) : vox::Colors::bgPanelLight);
-        b.setColour(juce::TextButton::textColourOffId, on ? col.brighter(0.25f) : vox::Colors::textMuted);
+        b.setColour(juce::TextButton::buttonColourId,  on ? col.withAlpha(isLight ? 0.18f : 0.24f) : vox::Colors::bgPanelLight());
+        b.setColour(juce::TextButton::textColourOffId, on ? (isLight ? col.darker(0.20f) : col.brighter(0.25f)) : vox::Colors::textMuted());
     };
-    style(btnToolPlayhead, mode == vox::WaveformAlignView::EditTool::Playhead,    vox::Colors::dubCyan);
-    style(btnToolSyncPin,  mode == vox::WaveformAlignView::EditTool::SyncPin,     vox::Colors::captureRed);
-    style(btnToolProtect,  mode == vox::WaveformAlignView::EditTool::ProtectZone, vox::Colors::protectGreen);
+    style(btnToolPlayhead, mode == vox::WaveformAlignView::EditTool::Playhead,    vox::Colors::dubCyan());
+    style(btnToolSyncPin,  mode == vox::WaveformAlignView::EditTool::SyncPin,     vox::Colors::captureRed());
+    style(btnToolProtect,  mode == vox::WaveformAlignView::EditTool::ProtectZone, vox::Colors::protectGreen());
 }
 
 void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
 {
+    const bool isLight = vox::currentTheme().isLight;
     auto b = getLocalBounds().toFloat();
-    juce::ColourGradient bg(vox::Colors::bgPanel.darker(0.3f), b.getCentreX(), 0.0f,
-                            vox::Colors::bgDeep, b.getCentreX(), b.getBottom(), false);
+    juce::ColourGradient bg(isLight ? vox::Colors::bgDeep().brighter(0.05f) : vox::Colors::bgPanel().darker(0.3f),
+                            b.getCentreX(), 0.0f,
+                            vox::Colors::bgDeep(), b.getCentreX(), b.getBottom(), false);
     g.setGradientFill(bg);
     g.fillRect(b);
 
     // Top Header Bar
     auto hdr = getLocalBounds().removeFromTop(58).toFloat();
-    g.setColour(vox::Colors::bgPanel.darker(0.22f));
+    g.setColour(isLight ? vox::Colors::bgPanel() : vox::Colors::bgPanel().darker(0.22f));
     g.fillRect(hdr);
-    g.setColour(vox::Colors::borderSubtle);
+    g.setColour(vox::Colors::borderSubtle());
     g.drawHorizontalLine(static_cast<int>(hdr.getBottom()) - 1, 0.0f, b.getWidth());
 
     // Brand Logo
-    auto logo = hdr.reduced(14.0f, 6.0f).removeFromLeft(185.0f);
-    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
-    g.setColour(vox::Colors::textPrimary);
-    g.drawText("VOX", logo.withWidth(48.0f), juce::Justification::centredLeft);
-    g.setColour(vox::Colors::dubCyan);
-    g.drawText("LOCK", logo.withTrimmedLeft(44.0f), juce::Justification::centredLeft);
+    auto logo = hdr.reduced(12.0f, 6.0f).removeFromLeft(165.0f);
+    g.setFont(juce::FontOptions(19.5f, juce::Font::bold));
+    g.setColour(vox::Colors::textPrimary());
+    g.drawText("VOX", logo.withWidth(46.0f).withHeight(28.0f), juce::Justification::centredLeft);
+    g.setColour(vox::Colors::dubCyan());
+    g.drawText("LOCK", logo.withTrimmedLeft(43.0f).withWidth(60.0f).withHeight(28.0f), juce::Justification::centredLeft);
+    g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    g.setColour(vox::Colors::guideGold());
+    g.drawText("2.0", logo.withTrimmedLeft(102.0f).withHeight(28.0f), juce::Justification::centredLeft);
 
-    g.setFont(juce::FontOptions(8.5f, juce::Font::bold));
-    g.setColour(vox::Colors::textMuted);
-    g.drawText("VOCAL TIME, PITCH & FORMANT ALIGNER", logo.withTrimmedTop(28.0f), juce::Justification::centredLeft);
+    g.setFont(juce::FontOptions(8.2f, juce::Font::bold));
+    g.setColour(vox::Colors::textMuted());
+    g.drawText("SMARTALIGN & SMARTPITCH ENGINE", logo.withTrimmedTop(29.0f), juce::Justification::centredLeft);
 
     // Paint the 3 Bottom Control Deck Cards
     auto drawCard = [&](juce::Rectangle<int> rInt, const juce::String& title, const juce::String& sub, juce::Colour accent)
     {
         auto r = rInt.toFloat();
-        juce::ColourGradient cg(vox::Colors::bgPanel.brighter(0.03f), r.getX(), r.getY(),
-                                vox::Colors::bgPanel.darker(0.14f), r.getX(), r.getBottom(), false);
+        juce::ColourGradient cg(isLight ? vox::Colors::bgPanel() : vox::Colors::bgPanel().brighter(0.03f), r.getX(), r.getY(),
+                                isLight ? vox::Colors::bgPanelLight() : vox::Colors::bgPanel().darker(0.14f), r.getX(), r.getBottom(), false);
         g.setGradientFill(cg);
         g.fillRoundedRectangle(r, 9.0f);
         g.setColour(accent.withAlpha(0.85f));
         g.fillRoundedRectangle(r.getX() + 10.0f, r.getY() + 1.0f, r.getWidth() - 20.0f, 3.0f, 1.5f);
-        g.setColour(vox::Colors::borderBright.withAlpha(0.75f));
+        g.setColour(vox::Colors::borderBright().withAlpha(0.75f));
         g.drawRoundedRectangle(r.reduced(0.5f), 9.0f, 1.0f);
 
-        auto h = r.reduced(10.0f, 8.0f).removeFromTop(24.0f);
-        g.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+        auto h = r.reduced(10.0f, 7.0f).removeFromTop(24.0f);
+        g.setFont(juce::FontOptions(11.2f, juce::Font::bold));
         g.setColour(accent);
         g.drawText(title, h.removeFromTop(13.0f), juce::Justification::centredLeft);
-        g.setFont(juce::FontOptions(8.8f));
-        g.setColour(vox::Colors::textMuted);
+        g.setFont(juce::FontOptions(8.5f));
+        g.setColour(vox::Colors::textMuted());
         g.drawText(sub, h, juce::Justification::centredLeft);
     };
 
-    drawCard(cardTimingRect, "TIMING & GUARDRAILS", "DTW Contour Lock & Natural Phrasing", vox::Colors::dubCyan);
-    drawCard(cardPitchRect,  "PITCH & FORMANT",     "YIN Unison / Harmony & Vocal Tract Lock", vox::Colors::pitchViolet);
-    drawCard(cardOutputRect, "OUTPUT & AUDITION",   "Mix, Monitoring & Live Alignment Stats", vox::Colors::guideGold);
+    drawCard(cardTimingRect, "TIMING & SMARTALIGN", "Phrase-Island Lock, Rules & Max Diff Deadband", vox::Colors::dubCyan());
+    drawCard(cardPitchRect,  "SMARTPITCH & FORMANT", "Auto Unison/Harmony Split & Vocal Tract Lock", vox::Colors::pitchViolet());
+    drawCard(cardOutputRect, "OUTPUT & AUDITION",    "Mix, Monitoring & Live Alignment Telemetry",   vox::Colors::guideGold());
 
-    // Alignment Statistics Badges inside Card 3
+    // Alignment Statistics Badge inside Card 3
     vox::AlignmentStats stats {};
     {
         const juce::ScopedLock sl(processor.getDataLock());
@@ -245,35 +403,46 @@ void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
     }
 
     auto statBox = cardOutputRect.reduced(10, 8).removeFromBottom(26).toFloat();
-    g.setColour(vox::Colors::bgCanvas);
+    g.setColour(vox::Colors::bgCanvas());
     g.fillRoundedRectangle(statBox, 5.0f);
-    g.setColour(vox::Colors::borderSubtle);
+    g.setColour(stats.invalidSyncPins > 0 ? vox::Colors::captureRed() : vox::Colors::borderSubtle());
     g.drawRoundedRectangle(statBox, 5.0f, 0.9f);
-    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    g.setColour(stats.valid ? vox::Colors::dubCyan : vox::Colors::textDim);
-    const juce::String statText = stats.valid
-        ? ("AVG SHIFT: " + juce::String(stats.avgAbsShiftMs, 1) + " ms  |  MAX: "
-           + juce::String(stats.maxAbsShiftMs, 1) + " ms  |  PITCH: "
-           + juce::String(stats.avgPitchShiftCt, 0) + " ct  |  PINS: " + juce::String(stats.activeSyncPins))
-        : "NO ALIGNMENT COMPUTED YET - LOAD AUDIO OR CLICK DEMO VOCAL";
-    g.drawText(statText, statBox, juce::Justification::centred);
+    g.setFont(juce::FontOptions(9.2f, juce::Font::bold));
+    g.setColour(stats.invalidSyncPins > 0 ? vox::Colors::captureRed()
+                : (stats.valid ? vox::Colors::dubCyan() : vox::Colors::textDim()));
+
+    juce::String statText;
+    if (!stats.valid)
+    {
+        statText = "LOAD AUDIO OR CLICK DEMO TO ALIGN";
+    }
+    else
+    {
+        statText = "PHR: " + juce::String(stats.matchedPhrases)
+                 + " | AVG: " + juce::String(stats.avgAbsShiftMs, 1) + "ms"
+                 + " | MAX: " + juce::String(stats.maxAbsShiftMs, 1) + "ms"
+                 + " | PITCH: " + juce::String(stats.avgPitchShiftCt, 0) + "ct"
+                 + " | PINS: " + juce::String(stats.activeSyncPins);
+        if (stats.invalidSyncPins > 0)
+            statText += " (" + juce::String(stats.invalidSyncPins) + " ERR)";
+    }
+    g.drawText(statText, statBox.reduced(4.0f, 0.0f), juce::Justification::centred);
 
     // Bottom Status Bar
     auto sb = statusBarRect.toFloat();
-    g.setColour(vox::Colors::bgPanel.darker(0.35f));
+    g.setColour(isLight ? vox::Colors::bgPanel() : vox::Colors::bgPanel().darker(0.35f));
     g.fillRect(sb);
-    g.setColour(vox::Colors::borderSubtle);
+    g.setColour(vox::Colors::borderSubtle());
     g.drawHorizontalLine(static_cast<int>(sb.getY()), 0.0f, b.getWidth());
 
-    g.setFont(juce::FontOptions(10.0f));
-    g.setColour(processor.isCapturing() ? vox::Colors::captureRed : vox::Colors::textMuted);
+    g.setFont(juce::FontOptions(9.8f));
+    g.setColour(processor.isCapturing() ? vox::Colors::captureRed() : vox::Colors::textMuted());
     g.drawText(processor.getStatusMessage(), sb.reduced(12.0f, 0.0f), juce::Justification::centredLeft);
 
-    // Live Sidechain/Dub Peak Indicator on right of status bar
-    const juce::String meterInfo = "GUIDE SC: " + juce::String(processor.getGuideLivePeakDb(), 1) + " dB   |   DUB IN: "
-                                 + juce::String(processor.getDubLivePeakDb(), 1) + " dB   |   OUT: "
+    const juce::String meterInfo = "GUIDE SC: " + juce::String(processor.getGuideLivePeakDb(), 1) + " dB  |  DUB IN: "
+                                 + juce::String(processor.getDubLivePeakDb(), 1) + " dB  |  OUT: "
                                  + juce::String(processor.getOutLivePeakDb(), 1) + " dB";
-    g.setColour(vox::Colors::textDim);
+    g.setColour(vox::Colors::textDim());
     g.drawText(meterInfo, sb.reduced(12.0f, 0.0f), juce::Justification::centredRight);
 }
 
@@ -282,21 +451,26 @@ void VoxLockAudioProcessorEditor::resized()
     auto area = getLocalBounds();
 
     // 1. Top Header Bar (58 px)
-    auto hdr = area.removeFromTop(58).reduced(12, 12);
-    hdr.removeFromLeft(195); // Logo space
+    auto hdr = area.removeFromTop(58).reduced(10, 13);
+    hdr.removeFromLeft(166); // Brand logo space
 
-    presetBox.setBounds(hdr.removeFromRight(205).reduced(2, 2));
-    hdr.removeFromRight(8);
-    btnExportWav.setBounds(hdr.removeFromRight(88).reduced(2, 2));
-    btnDemoVocal.setBounds(hdr.removeFromRight(92).reduced(2, 2));
-    btnLoadDub.setBounds(hdr.removeFromRight(78).reduced(2, 2));
-    btnLoadGuide.setBounds(hdr.removeFromRight(86).reduced(2, 2));
-    hdr.removeFromRight(10);
-
-    btnCapture.setBounds(hdr.removeFromLeft(112).reduced(2, 2));
+    btnUpdate.setBounds(hdr.removeFromLeft(78).reduced(2, 1));
     hdr.removeFromLeft(6);
-    btnPlay.setBounds(hdr.removeFromLeft(72).reduced(2, 2));
-    btnStop.setBounds(hdr.removeFromLeft(56).reduced(2, 2));
+    btnCapture.setBounds(hdr.removeFromLeft(94).reduced(2, 1));
+    btnPlay.setBounds(hdr.removeFromLeft(56).reduced(2, 1));
+    btnStop.setBounds(hdr.removeFromLeft(48).reduced(2, 1));
+    hdr.removeFromLeft(4);
+    btnUndo.setBounds(hdr.removeFromLeft(50).reduced(2, 1));
+    btnRedo.setBounds(hdr.removeFromLeft(50).reduced(2, 1));
+
+    // Right side of header: Theme, Presets, File I/O
+    themeBox.setBounds(hdr.removeFromRight(146).reduced(2, 1));
+    presetBox.setBounds(hdr.removeFromRight(178).reduced(2, 1));
+    hdr.removeFromRight(4);
+    btnExportWav.setBounds(hdr.removeFromRight(62).reduced(2, 1));
+    btnDemoVocal.setBounds(hdr.removeFromRight(54).reduced(2, 1));
+    btnLoadDub.setBounds(hdr.removeFromRight(46).reduced(2, 1));
+    btnLoadGuide.setBounds(hdr.removeFromRight(54).reduced(2, 1));
 
     // Bottom Status Bar (24 px)
     statusBarRect = area.removeFromBottom(24);
@@ -304,32 +478,42 @@ void VoxLockAudioProcessorEditor::resized()
     // Main Content Area
     auto body = area.reduced(10, 8);
 
-    // 2. Multi-Dub Stack Tabs & Waveform Tool Strip (28 px)
+    // 2. Multi-Dub Stack Tabs, Group Link, Display Modes & Edit Tool Strip (28 px)
     auto strip = body.removeFromTop(28);
     for (int i = 0; i < VoxLockAudioProcessor::numDubSlots; ++i)
-        slotButtons[static_cast<size_t>(i)].setBounds(strip.removeFromLeft(126).reduced(2, 1));
+        slotButtons[static_cast<size_t>(i)].setBounds(strip.removeFromLeft(104).reduced(2, 1));
 
-    btnClearProtect.setBounds(strip.removeFromRight(86).reduced(2, 1));
-    btnClearPins.setBounds(strip.removeFromRight(80).reduced(2, 1));
-    strip.removeFromRight(6);
-    btnToolProtect.setBounds(strip.removeFromRight(86).reduced(2, 1));
-    btnToolSyncPin.setBounds(strip.removeFromRight(88).reduced(2, 1));
-    btnToolPlayhead.setBounds(strip.removeFromRight(68).reduced(2, 1));
+    strip.removeFromLeft(4);
+    btnGroupLink.setBounds(strip.removeFromLeft(88).reduced(2, 1));
+
+    // Right side: Edit tools
+    btnClearProtect.setBounds(strip.removeFromRight(76).reduced(2, 1));
+    btnClearPins.setBounds(strip.removeFromRight(68).reduced(2, 1));
+    strip.removeFromRight(4);
+    btnToolProtect.setBounds(strip.removeFromRight(78).reduced(2, 1));
+    btnToolSyncPin.setBounds(strip.removeFromRight(58).reduced(2, 1));
+    btnToolPlayhead.setBounds(strip.removeFromRight(58).reduced(2, 1));
+    strip.removeFromRight(10);
+
+    // View Switcher (Waveform / Energy / Pitch)
+    btnViewPitch.setBounds(strip.removeFromRight(56).reduced(2, 1));
+    btnViewEnergy.setBounds(strip.removeFromRight(64).reduced(2, 1));
+    btnViewWave.setBounds(strip.removeFromRight(78).reduced(2, 1));
 
     body.removeFromTop(6);
 
-    // 3. Bottom Control Deck (196 px tall)
-    auto deck = body.removeFromBottom(198);
+    // 3. Bottom Control Deck (206 px tall)
+    auto deck = body.removeFromBottom(206);
     body.removeFromBottom(8);
 
-    // 4. Centerpiece Multi-Lane Waveform View takes remaining middle space!
+    // 4. Centerpiece Multi-Lane Visualizer
     waveformView.setBounds(body);
 
     // Layout 3 Control Deck Cards
     const int gap = 10;
     const int availW = deck.getWidth() - gap * 2;
-    const int wTiming = static_cast<int>(availW * 0.32f);
-    const int wPitch  = static_cast<int>(availW * 0.37f);
+    const int wTiming = static_cast<int>(availW * 0.35f);
+    const int wPitch  = static_cast<int>(availW * 0.35f);
 
     cardTimingRect = deck.removeFromLeft(wTiming);
     deck.removeFromLeft(gap);
@@ -337,39 +521,45 @@ void VoxLockAudioProcessorEditor::resized()
     deck.removeFromLeft(gap);
     cardOutputRect = deck;
 
-    // Card 1: Timing & Guardrails (4 knobs)
+    // Card 1: Timing & SmartAlign (Top row: SmartAlign toggle + Alignment Rule dropdown; Bottom: 4 knobs)
     {
-        auto c = cardTimingRect.reduced(10, 8).withTrimmedTop(32);
+        auto c = cardTimingRect.reduced(10, 8).withTrimmedTop(30);
+        auto topRow = c.removeFromTop(25);
+        btnSmartAlign.setBounds(topRow.removeFromLeft(102).reduced(1, 1));
+        topRow.removeFromLeft(6);
+        alignRuleBox.setBounds(topRow.reduced(1, 1));
+
+        c.removeFromTop(6);
         const int kw = c.getWidth() / 4;
-        kTightness.setBounds(c.removeFromLeft(kw).reduced(2, 12));
-        kMaxShift.setBounds(c.removeFromLeft(kw).reduced(2, 12));
-        kWarpSmooth.setBounds(c.removeFromLeft(kw).reduced(2, 12));
-        kPhraseFlex.setBounds(c.reduced(2, 12));
+        kMaxTimingDiff.setBounds(c.removeFromLeft(kw).reduced(2, 4));
+        kTightness.setBounds(c.removeFromLeft(kw).reduced(2, 4));
+        kMaxShift.setBounds(c.removeFromLeft(kw).reduced(2, 4));
+        kWarpSmooth.setBounds(c.reduced(2, 4));
     }
 
-    // Card 2: Pitch & Formant (Mode dropdown + Formant Lock + 4 knobs)
+    // Card 2: SmartPitch & Formant (Top row: SmartPitch Mode + Formant Lock; Bottom: 4 knobs)
     {
-        auto c = cardPitchRect.reduced(10, 8).withTrimmedTop(32);
-        auto topRow = c.removeFromTop(26);
-        btnFormantPreserve.setBounds(topRow.removeFromRight(116).reduced(1, 1));
+        auto c = cardPitchRect.reduced(10, 8).withTrimmedTop(30);
+        auto topRow = c.removeFromTop(25);
+        btnFormantPreserve.setBounds(topRow.removeFromRight(106).reduced(1, 1));
         topRow.removeFromRight(6);
         pitchModeBox.setBounds(topRow.reduced(1, 1));
 
         c.removeFromTop(6);
         const int kw = c.getWidth() / 4;
+        kMaxPitchDiff.setBounds(c.removeFromLeft(kw).reduced(2, 4));
         kPitchTight.setBounds(c.removeFromLeft(kw).reduced(2, 4));
-        kMaxPitch.setBounds(c.removeFromLeft(kw).reduced(2, 4));
         kTranspose.setBounds(c.removeFromLeft(kw).reduced(2, 4));
         kFormantShift.setBounds(c.reduced(2, 4));
     }
 
     // Card 3: Output & Audition (Audition Mode dropdown + 3 knobs + stats bar at bottom)
     {
-        auto c = cardOutputRect.reduced(10, 8).withTrimmedTop(32).withTrimmedBottom(30);
-        auto topRow = c.removeFromTop(24);
-        auditionModeBox.setBounds(topRow.reduced(1, 0));
+        auto c = cardOutputRect.reduced(10, 8).withTrimmedTop(30).withTrimmedBottom(30);
+        auto topRow = c.removeFromTop(25);
+        auditionModeBox.setBounds(topRow.reduced(1, 1));
 
-        c.removeFromTop(4);
+        c.removeFromTop(6);
         const int kw = c.getWidth() / 3;
         kAlignMix.setBounds(c.removeFromLeft(kw).reduced(2, 2));
         kOutGain.setBounds(c.removeFromLeft(kw).reduced(2, 2));
@@ -379,19 +569,30 @@ void VoxLockAudioProcessorEditor::resized()
 
 void VoxLockAudioProcessorEditor::timerCallback()
 {
+    const bool isLight = vox::currentTheme().isLight;
     const bool cap = processor.isCapturing();
     btnCapture.setButtonText(cap ? ("STOP (" + juce::String(processor.getCapturedSeconds(), 1) + "s)") : "CAPTURE");
     btnCapture.setColour(juce::TextButton::buttonColourId,
-                         cap ? vox::Colors::captureRed.withAlpha(0.75f) : vox::Colors::captureRed.withAlpha(0.18f));
+                         cap ? vox::Colors::captureRed().withAlpha(0.80f) : vox::Colors::captureRed().withAlpha(isLight ? 0.14f : 0.18f));
     btnCapture.setColour(juce::TextButton::textColourOffId,
-                         cap ? juce::Colours::white : vox::Colors::captureRed.brighter(0.25f));
+                         cap ? juce::Colours::white : (isLight ? vox::Colors::captureRed().darker(0.15f) : vox::Colors::captureRed().brighter(0.25f)));
 
     const bool playing = processor.isAuditionPlaying();
     btnPlay.setButtonText(playing ? "PAUSE" : "PLAY");
     btnPlay.setColour(juce::TextButton::buttonColourId,
-                      playing ? vox::Colors::protectGreen.withAlpha(0.30f) : vox::Colors::bgPanelLight);
+                      playing ? vox::Colors::protectGreen().withAlpha(isLight ? 0.22f : 0.30f) : vox::Colors::bgPanelLight());
     btnPlay.setColour(juce::TextButton::textColourOffId,
-                      playing ? vox::Colors::protectGreen.brighter(0.2f) : vox::Colors::textPrimary);
+                      playing ? (isLight ? vox::Colors::protectGreen().darker(0.20f) : vox::Colors::protectGreen().brighter(0.2f)) : vox::Colors::textPrimary());
+
+    btnUndo.setEnabled(processor.canUndo());
+    btnRedo.setEnabled(processor.canRedo());
+
+    const auto upStatus = updateChecker.getStatus();
+    if (upStatus != lastUpdateStatus)
+    {
+        lastUpdateStatus = upStatus;
+        refreshUpdatePill();
+    }
 
     waveformView.refreshIfNeeded();
     repaint(statusBarRect);

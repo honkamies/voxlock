@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <vector>
 
 class VoxLockAudioProcessor : public juce::AudioProcessor,
                               private juce::Thread,
@@ -60,9 +61,20 @@ public:
     void applyFactoryPreset(int idx);
     int getCurrentPresetIndex() const noexcept { return currentPresetIndex.load(std::memory_order_relaxed); }
 
+    // Theme Selection Persistence (0=Obsidian Neon, 1=Arctic White, 2=Blood Metal)
+    int getSelectedThemeIndex() const noexcept { return selectedThemeIndex.load(std::memory_order_relaxed); }
+    void setSelectedThemeIndex(int idx) noexcept { selectedThemeIndex.store(juce::jlimit(0, 2, idx), std::memory_order_relaxed); }
+
     // Multi-Dub Stack selection (0..3)
     int getActiveDubSlot() const noexcept { return activeDubSlot.load(std::memory_order_relaxed); }
     void setActiveDubSlot(int slotIndex);
+
+    // Undo / Redo for parameters, Sync Pins & Protected Regions
+    void pushUndoSnapshot();
+    bool canUndo() const noexcept;
+    bool canRedo() const noexcept;
+    void performUndo();
+    void performRedo();
 
     // Sidechain Capture Control
     void toggleCapture();
@@ -79,10 +91,13 @@ public:
 
     // Alignment Trigger & Guardrail Editing
     void requestRealign(int slotIndex = -1);
+    void requestRealignAllLoaded();
     void addSyncPoint(double guideSec, double dubSec, int slotIndex = -1);
     void removeNearestSyncPoint(double guideSec, int slotIndex = -1);
     void clearSyncPoints(int slotIndex = -1);
-    void addProtectedRegion(double startSec, double endSec, int slotIndex = -1);
+    void addProtectedRegion(double startSec, double endSec, vox::ProtectMode mode = vox::ProtectMode::Both, int slotIndex = -1);
+    void setProtectedRegionMode(int regionIndex, vox::ProtectMode mode, int slotIndex = -1);
+    void removeProtectedRegion(int regionIndex, int slotIndex = -1);
     void clearProtectedRegions(int slotIndex = -1);
 
     // Audition Transport Control
@@ -104,12 +119,20 @@ public:
     float getGuideLivePeakDb() const noexcept { return guideLivePeakDb.load(std::memory_order_relaxed); }
     float getDubLivePeakDb() const noexcept   { return dubLivePeakDb.load(std::memory_order_relaxed); }
     float getOutLivePeakDb() const noexcept   { return outLivePeakDb.load(std::memory_order_relaxed); }
-
-    // Revision counter increments whenever audio/alignment changes so UI knows when to redraw waveforms
     uint32_t getVisualRevision() const noexcept { return visualRevision.load(std::memory_order_relaxed); }
 
 private:
-    void run() override; // Background alignment worker thread
+    struct EditSnapshot
+    {
+        juce::ValueTree paramTree;
+        std::array<std::vector<vox::SyncPoint>, numDubSlots> pins;
+        std::array<std::vector<vox::ProtectedRegion>, numDubSlots> regions;
+    };
+
+    EditSnapshot captureEditSnapshot();
+    void restoreEditSnapshot(const EditSnapshot& snap);
+
+    void run() override;
     void parameterChanged(const juce::String& parameterID, float newValue) override;
     bool loadAudioFileResampled(const juce::File& file, juce::AudioBuffer<float>& dest);
     vox::AlignmentSettings readCurrentSettings(int slotIndex) const;
@@ -118,27 +141,37 @@ private:
     juce::AudioProcessorValueTreeState apvts;
 
     // Raw parameter atomics
-    std::atomic<float>* pTimingTight  = nullptr;
-    std::atomic<float>* pMaxShiftMs   = nullptr;
-    std::atomic<float>* pWarpSmoothMs = nullptr;
-    std::atomic<float>* pPhraseFlex   = nullptr;
-    std::atomic<float>* pPitchMode    = nullptr;
-    std::atomic<float>* pPitchTight   = nullptr;
-    std::atomic<float>* pMaxPitchSt   = nullptr;
-    std::atomic<float>* pTransposeSt  = nullptr;
-    std::atomic<float>* pFormantPres  = nullptr;
-    std::atomic<float>* pFormantShift = nullptr;
-    std::atomic<float>* pAlignMix     = nullptr;
-    std::atomic<float>* pOutGainDb    = nullptr;
-    std::atomic<float>* pGuideMonDb   = nullptr;
-    std::atomic<float>* pAuditionMode = nullptr;
+    std::atomic<float>* pSmartAlign    = nullptr;
+    std::atomic<float>* pAlignRule     = nullptr;
+    std::atomic<float>* pMaxTimDiffMs  = nullptr;
+    std::atomic<float>* pTimingTight   = nullptr;
+    std::atomic<float>* pMaxShiftMs    = nullptr;
+    std::atomic<float>* pWarpSmoothMs  = nullptr;
+    std::atomic<float>* pPitchMode     = nullptr;
+    std::atomic<float>* pMaxPitchDiffC = nullptr;
+    std::atomic<float>* pPitchTight    = nullptr;
+    std::atomic<float>* pMaxPitchSt    = nullptr;
+    std::atomic<float>* pTransposeSt   = nullptr;
+    std::atomic<float>* pFormantPres   = nullptr;
+    std::atomic<float>* pFormantShift  = nullptr;
+    std::atomic<float>* pGroupLink     = nullptr;
+    std::atomic<float>* pAlignMix      = nullptr;
+    std::atomic<float>* pOutGainDb     = nullptr;
+    std::atomic<float>* pGuideMonDb    = nullptr;
+    std::atomic<float>* pAuditionMode  = nullptr;
 
     mutable juce::CriticalSection dataLock;
     juce::AudioBuffer<float> guideBuffer;
     vox::AnalysisTrack guideAnalysis;
     std::array<DubSlotSnapshot, numDubSlots> dubSlots;
 
-    // Lock-free playback pointers (copied under lightweight SpinLock on audio thread)
+    // Undo / Redo stacks
+    mutable juce::CriticalSection undoLock;
+    std::vector<EditSnapshot> undoStack;
+    std::vector<EditSnapshot> redoStack;
+    bool restoringUndo = false;
+
+    // Lock-free playback pointers
     juce::SpinLock playbackLock;
     std::shared_ptr<const juce::AudioBuffer<float>> playbackGuide;
     std::array<std::shared_ptr<const juce::AudioBuffer<float>>, numDubSlots> playbackRawDub;
@@ -146,7 +179,7 @@ private:
     std::array<int64_t, numDubSlots> playbackStartHostSample { 0, 0, 0, 0 };
     std::array<bool, numDubSlots> playbackHasHostRegion { false, false, false, false };
 
-    // Pre-allocated audio-thread capture buffers (no allocation in processBlock)
+    // Pre-allocated audio-thread capture buffers
     juce::AudioBuffer<float> captureGuideBuf;
     juce::AudioBuffer<float> captureDubBuf;
     std::atomic<int> captureWritePos { 0 };
@@ -169,6 +202,7 @@ private:
 
     std::atomic<int> activeDubSlot { 0 };
     std::atomic<int> currentPresetIndex { 0 };
+    std::atomic<int> selectedThemeIndex { 0 };
     std::atomic<double> sessionSampleRate { 48000.0 };
     std::atomic<uint32_t> visualRevision { 1 };
 

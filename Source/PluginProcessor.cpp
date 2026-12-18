@@ -25,24 +25,29 @@ VoxLockAudioProcessor::VoxLockAudioProcessor()
 {
     formatManager.registerBasicFormats();
 
-    pTimingTight  = apvts.getRawParameterValue(vox::ParamID::timingTightness);
-    pMaxShiftMs   = apvts.getRawParameterValue(vox::ParamID::maxShiftMs);
-    pWarpSmoothMs = apvts.getRawParameterValue(vox::ParamID::warpSmoothMs);
-    pPhraseFlex   = apvts.getRawParameterValue(vox::ParamID::phraseFlex);
-    pPitchMode    = apvts.getRawParameterValue(vox::ParamID::pitchMode);
-    pPitchTight   = apvts.getRawParameterValue(vox::ParamID::pitchTightness);
-    pMaxPitchSt   = apvts.getRawParameterValue(vox::ParamID::maxPitchShiftSt);
-    pTransposeSt  = apvts.getRawParameterValue(vox::ParamID::transposeSt);
-    pFormantPres  = apvts.getRawParameterValue(vox::ParamID::formantPreserve);
-    pFormantShift = apvts.getRawParameterValue(vox::ParamID::formantShiftSt);
-    pAlignMix     = apvts.getRawParameterValue(vox::ParamID::alignMix);
-    pOutGainDb    = apvts.getRawParameterValue(vox::ParamID::outputGainDb);
-    pGuideMonDb   = apvts.getRawParameterValue(vox::ParamID::guideMonitorDb);
-    pAuditionMode = apvts.getRawParameterValue(vox::ParamID::auditionMode);
+    pSmartAlign    = apvts.getRawParameterValue(vox::ParamID::smartAlign);
+    pAlignRule     = apvts.getRawParameterValue(vox::ParamID::alignmentRule);
+    pMaxTimDiffMs  = apvts.getRawParameterValue(vox::ParamID::maxTimingDiffMs);
+    pTimingTight   = apvts.getRawParameterValue(vox::ParamID::timingTightness);
+    pMaxShiftMs    = apvts.getRawParameterValue(vox::ParamID::maxShiftMs);
+    pWarpSmoothMs  = apvts.getRawParameterValue(vox::ParamID::warpSmoothMs);
+    pPitchMode     = apvts.getRawParameterValue(vox::ParamID::pitchMode);
+    pMaxPitchDiffC = apvts.getRawParameterValue(vox::ParamID::maxPitchDiffCents);
+    pPitchTight    = apvts.getRawParameterValue(vox::ParamID::pitchTightness);
+    pMaxPitchSt    = apvts.getRawParameterValue(vox::ParamID::maxPitchShiftSt);
+    pTransposeSt   = apvts.getRawParameterValue(vox::ParamID::transposeSt);
+    pFormantPres   = apvts.getRawParameterValue(vox::ParamID::formantPreserve);
+    pFormantShift  = apvts.getRawParameterValue(vox::ParamID::formantShiftSt);
+    pGroupLink     = apvts.getRawParameterValue(vox::ParamID::groupLink);
+    pAlignMix      = apvts.getRawParameterValue(vox::ParamID::alignMix);
+    pOutGainDb     = apvts.getRawParameterValue(vox::ParamID::outputGainDb);
+    pGuideMonDb    = apvts.getRawParameterValue(vox::ParamID::guideMonitorDb);
+    pAuditionMode  = apvts.getRawParameterValue(vox::ParamID::auditionMode);
 
     for (const char* pid : {
+            vox::ParamID::smartAlign, vox::ParamID::alignmentRule, vox::ParamID::maxTimingDiffMs,
             vox::ParamID::timingTightness, vox::ParamID::maxShiftMs, vox::ParamID::warpSmoothMs,
-            vox::ParamID::phraseFlex, vox::ParamID::pitchMode, vox::ParamID::pitchTightness,
+            vox::ParamID::pitchMode, vox::ParamID::maxPitchDiffCents, vox::ParamID::pitchTightness,
             vox::ParamID::maxPitchShiftSt, vox::ParamID::transposeSt,
             vox::ParamID::formantPreserve, vox::ParamID::formantShiftSt })
     {
@@ -63,8 +68,9 @@ VoxLockAudioProcessor::~VoxLockAudioProcessor()
     stopThread(4000);
 
     for (const char* pid : {
+            vox::ParamID::smartAlign, vox::ParamID::alignmentRule, vox::ParamID::maxTimingDiffMs,
             vox::ParamID::timingTightness, vox::ParamID::maxShiftMs, vox::ParamID::warpSmoothMs,
-            vox::ParamID::phraseFlex, vox::ParamID::pitchMode, vox::ParamID::pitchTightness,
+            vox::ParamID::pitchMode, vox::ParamID::maxPitchDiffCents, vox::ParamID::pitchTightness,
             vox::ParamID::maxPitchShiftSt, vox::ParamID::transposeSt,
             vox::ParamID::formantPreserve, vox::ParamID::formantShiftSt })
     {
@@ -92,19 +98,100 @@ const juce::String VoxLockAudioProcessor::getProgramName(int index)
 
 void VoxLockAudioProcessor::changeProgramName(int, const juce::String&) {}
 
+VoxLockAudioProcessor::EditSnapshot VoxLockAudioProcessor::captureEditSnapshot()
+{
+    EditSnapshot snap;
+    snap.paramTree = apvts.copyState();
+    const juce::ScopedLock sl(dataLock);
+    for (size_t i = 0; i < numDubSlots; ++i)
+    {
+        snap.pins[i]    = dubSlots[i].syncPoints;
+        snap.regions[i] = dubSlots[i].protectedRegions;
+    }
+    return snap;
+}
+
+void VoxLockAudioProcessor::restoreEditSnapshot(const EditSnapshot& snap)
+{
+    restoringUndo = true;
+    apvts.replaceState(snap.paramTree.createCopy());
+    {
+        const juce::ScopedLock sl(dataLock);
+        for (size_t i = 0; i < numDubSlots; ++i)
+        {
+            dubSlots[i].syncPoints       = snap.pins[i];
+            dubSlots[i].protectedRegions = snap.regions[i];
+        }
+    }
+    restoringUndo = false;
+    visualRevision.fetch_add(1, std::memory_order_relaxed);
+    if (pGroupLink->load() > 0.5f) requestRealignAllLoaded();
+    else                           requestRealign(getActiveDubSlot());
+}
+
+void VoxLockAudioProcessor::pushUndoSnapshot()
+{
+    if (restoringUndo) return;
+    const juce::ScopedLock ul(undoLock);
+    undoStack.push_back(captureEditSnapshot());
+    if (undoStack.size() > 30)
+        undoStack.erase(undoStack.begin());
+    redoStack.clear();
+}
+
+bool VoxLockAudioProcessor::canUndo() const noexcept
+{
+    const juce::ScopedLock ul(undoLock);
+    return !undoStack.empty();
+}
+
+bool VoxLockAudioProcessor::canRedo() const noexcept
+{
+    const juce::ScopedLock ul(undoLock);
+    return !redoStack.empty();
+}
+
+void VoxLockAudioProcessor::performUndo()
+{
+    EditSnapshot target;
+    {
+        const juce::ScopedLock ul(undoLock);
+        if (undoStack.empty()) return;
+        redoStack.push_back(captureEditSnapshot());
+        target = std::move(undoStack.back());
+        undoStack.pop_back();
+    }
+    restoreEditSnapshot(target);
+}
+
+void VoxLockAudioProcessor::performRedo()
+{
+    EditSnapshot target;
+    {
+        const juce::ScopedLock ul(undoLock);
+        if (redoStack.empty()) return;
+        undoStack.push_back(captureEditSnapshot());
+        target = std::move(redoStack.back());
+        redoStack.pop_back();
+    }
+    restoreEditSnapshot(target);
+}
+
 void VoxLockAudioProcessor::applyFactoryPreset(int idx)
 {
     const auto& presets = vox::getFactoryPresets();
     if (idx < 0 || idx >= static_cast<int>(presets.size()))
         return;
 
+    pushUndoSnapshot();
     for (const auto& [pid, val] : presets[static_cast<size_t>(idx)].values)
     {
         if (auto* p = apvts.getParameter(pid))
             p->setValueNotifyingHost(p->convertTo0to1(val));
     }
     currentPresetIndex.store(idx, std::memory_order_relaxed);
-    requestRealign(getActiveDubSlot());
+    if (pGroupLink->load() > 0.5f) requestRealignAllLoaded();
+    else                           requestRealign(getActiveDubSlot());
 }
 
 void VoxLockAudioProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/)
@@ -129,7 +216,6 @@ bool VoxLockAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) c
         return false;
     if (mainIn != mainOut)
         return false;
-
     if (layouts.inputBuses.size() > 1)
     {
         const auto& sc = layouts.inputBuses[1];
@@ -141,18 +227,13 @@ bool VoxLockAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) c
 
 void VoxLockAudioProcessor::setActiveDubSlot(int slotIndex)
 {
-    const int clamped = juce::jlimit(0, numDubSlots - 1, slotIndex);
-    activeDubSlot.store(clamped, std::memory_order_relaxed);
+    activeDubSlot.store(juce::jlimit(0, numDubSlots - 1, slotIndex), std::memory_order_relaxed);
     visualRevision.fetch_add(1, std::memory_order_relaxed);
 }
 
 void VoxLockAudioProcessor::toggleCapture()
 {
-    if (capturing.load(std::memory_order_relaxed))
-    {
-        stopCaptureAndAlign();
-        return;
-    }
+    if (capturing.load(std::memory_order_relaxed)) { stopCaptureAndAlign(); return; }
 
     stopAuditionPlay();
     const double sr = sessionSampleRate.load(std::memory_order_relaxed);
@@ -163,19 +244,16 @@ void VoxLockAudioProcessor::toggleCapture()
         captureDubBuf.setSize(2, capSamples, false, true, true);
         captureMaxSamples.store(capSamples, std::memory_order_relaxed);
     }
-
     captureWritePos.store(0, std::memory_order_relaxed);
     captureHostPosSet.store(false, std::memory_order_relaxed);
     captureHadSidechain.store(false, std::memory_order_relaxed);
     capturing.store(true, std::memory_order_release);
-    setStatusMessage("CAPTURING... Play your DAW (Dub on Track, Guide on Sidechain), then click STOP & ALIGN");
+    setStatusMessage("CAPTURING... Play DAW (Dub on Track, Guide on Sidechain), then click STOP");
 }
 
 void VoxLockAudioProcessor::stopCaptureAndAlign()
 {
-    if (!capturing.load(std::memory_order_relaxed))
-        return;
-
+    if (!capturing.load(std::memory_order_relaxed)) return;
     capturing.store(false, std::memory_order_release);
     capturePendingFinalize.store(true, std::memory_order_release);
     workerWakeEvent.signal();
@@ -190,8 +268,7 @@ double VoxLockAudioProcessor::getCapturedSeconds() const noexcept
 bool VoxLockAudioProcessor::loadAudioFileResampled(const juce::File& file, juce::AudioBuffer<float>& dest)
 {
     std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
-    if (reader == nullptr || reader->lengthInSamples <= 0)
-        return false;
+    if (reader == nullptr || reader->lengthInSamples <= 0) return false;
 
     const int maxFileSamples = static_cast<int>(juce::jmin<int64_t>(reader->lengthInSamples, static_cast<int64_t>(reader->sampleRate * 120.0)));
     const int srcCh = juce::jlimit(1, 2, static_cast<int>(reader->numChannels));
@@ -207,17 +284,14 @@ bool VoxLockAudioProcessor::loadAudioFileResampled(const juce::File& file, juce:
         return true;
     }
 
-    // Resample via LagrangeInterpolator to match session sample rate cleanly
     const double ratio = reader->sampleRate / targetSr;
     const int outSamples = juce::jmax(1, static_cast<int>(std::floor(static_cast<double>(maxFileSamples) / ratio)));
     dest.setSize(2, outSamples);
-
     for (int ch = 0; ch < 2; ++ch)
     {
         juce::LagrangeInterpolator interp;
         interp.reset();
-        const float* inPtr = raw.getReadPointer(ch < srcCh ? ch : 0);
-        interp.process(ratio, inPtr, dest.getWritePointer(ch), outSamples);
+        interp.process(ratio, raw.getReadPointer(ch < srcCh ? ch : 0), dest.getWritePointer(ch), outSamples);
     }
     return true;
 }
@@ -225,15 +299,10 @@ bool VoxLockAudioProcessor::loadAudioFileResampled(const juce::File& file, juce:
 bool VoxLockAudioProcessor::loadGuideFromFile(const juce::File& file)
 {
     juce::AudioBuffer<float> loaded;
-    if (!loadAudioFileResampled(file, loaded))
-    {
-        setStatusMessage("Could not read Guide file: " + file.getFileName());
-        return false;
-    }
+    if (!loadAudioFileResampled(file, loaded)) { setStatusMessage("Could not read Guide: " + file.getFileName()); return false; }
 
     const double sr = sessionSampleRate.load(std::memory_order_relaxed);
     auto analysis = vox::FeatureAnalyzer::analyze(loaded, sr);
-
     {
         const juce::ScopedLock sl(dataLock);
         guideBuffer = loaded;
@@ -243,10 +312,9 @@ bool VoxLockAudioProcessor::loadGuideFromFile(const juce::File& file)
         const juce::SpinLock::ScopedLockType pl(playbackLock);
         playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(loaded);
     }
-
     visualRevision.fetch_add(1, std::memory_order_relaxed);
     setStatusMessage("Loaded Guide: " + file.getFileName() + " (" + juce::String(loaded.getNumSamples() / sr, 2) + " s)");
-    requestRealign(getActiveDubSlot());
+    requestRealignAllLoaded();
     return true;
 }
 
@@ -254,15 +322,10 @@ bool VoxLockAudioProcessor::loadDubFromFile(const juce::File& file, int slotInde
 {
     const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
     juce::AudioBuffer<float> loaded;
-    if (!loadAudioFileResampled(file, loaded))
-    {
-        setStatusMessage("Could not read Dub file: " + file.getFileName());
-        return false;
-    }
+    if (!loadAudioFileResampled(file, loaded)) { setStatusMessage("Could not read Dub: " + file.getFileName()); return false; }
 
     const double sr = sessionSampleRate.load(std::memory_order_relaxed);
     auto analysis = vox::FeatureAnalyzer::analyze(loaded, sr);
-
     {
         const juce::ScopedLock sl(dataLock);
         auto& s = dubSlots[static_cast<size_t>(slot)];
@@ -275,7 +338,6 @@ bool VoxLockAudioProcessor::loadDubFromFile(const juce::File& file, int slotInde
         playbackRawDub[static_cast<size_t>(slot)] = std::make_shared<const juce::AudioBuffer<float>>(loaded);
         playbackHasHostRegion[static_cast<size_t>(slot)] = false;
     }
-
     visualRevision.fetch_add(1, std::memory_order_relaxed);
     setStatusMessage("Loaded " + dubSlots[static_cast<size_t>(slot)].label + ": " + file.getFileName());
     requestRealign(slot);
@@ -290,83 +352,71 @@ bool VoxLockAudioProcessor::exportAlignedWav(const juce::File& destFile, int slo
         const juce::ScopedLock sl(dataLock);
         res = dubSlots[static_cast<size_t>(slot)].result;
     }
-    if (!res || res->alignedAudio.getNumSamples() <= 0)
-    {
-        setStatusMessage("Nothing aligned yet to export!");
-        return false;
-    }
+    if (!res || res->alignedAudio.getNumSamples() <= 0) { setStatusMessage("Nothing aligned yet to export!"); return false; }
 
     destFile.deleteFile();
-    std::unique_ptr<juce::FileOutputStream> stream(destFile.createOutputStream());
-    if (stream == nullptr)
-        return false;
+    std::unique_ptr<juce::OutputStream> stream(destFile.createOutputStream());
+    if (stream == nullptr) return false;
 
     juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> writer(
-        wav.createWriterFor(stream.get(), res->sampleRate,
-                            static_cast<unsigned int>(res->alignedAudio.getNumChannels()),
-                            24, {}, 0));
-    if (writer == nullptr)
-        return false;
+    auto opts = juce::AudioFormatWriterOptions()
+        .withSampleRate(res->sampleRate)
+        .withNumChannels(res->alignedAudio.getNumChannels())
+        .withBitsPerSample(24);
+    auto writer = wav.createWriterFor(stream, opts);
+    if (writer == nullptr) return false;
 
-    stream.release(); // owned by writer now
     writer->writeFromAudioSampleBuffer(res->alignedAudio, 0, res->alignedAudio.getNumSamples());
-    setStatusMessage("Exported aligned 24-bit WAV -> " + destFile.getFileName());
+    setStatusMessage("Exported 24-bit WAV -> " + destFile.getFileName());
     return true;
 }
 
-// Synthesizes a realistic 3.2-second multi-syllable vowel-phrase Guide + slightly rushed/dragged & flat Dub
-// so users can immediately see and audition VoxLock aligning vocals in 1 click!
 void VoxLockAudioProcessor::loadDemoVocalTakes()
 {
     const double sr = sessionSampleRate.load(std::memory_order_relaxed);
-    const int totalSamples = static_cast<int>(std::round(3.2 * sr));
+    const int totalSamples = static_cast<int>(std::round(3.4 * sr));
 
-    auto synthPhrase = [&](bool isDub) -> juce::AudioBuffer<float>
+    auto synthPhrase = [&](int mode) -> juce::AudioBuffer<float>
     {
+        // mode 0 = Guide, mode 1 = Unison mistimed Dub, mode 2 = Harmony 3rd mistimed Dub!
         juce::AudioBuffer<float> buf(2, totalSamples);
         buf.clear();
 
-        struct Syllable { double start; double dur; double baseHz; double endHz; double f1; double f2; };
-        // Guide vs. intentionally mistimed & slightly detuned Dub
-        const std::vector<Syllable> guideSyls = {
-            { 0.18, 0.36, 220.0, 235.0, 700.0, 1250.0 },  // "Ah"
-            { 0.64, 0.32, 261.6, 261.6, 480.0, 2000.0 },  // "Eh"
-            { 1.08, 0.44, 293.7, 329.6, 350.0, 2250.0 },  // "Ee"
-            { 1.66, 0.38, 329.6, 293.7, 560.0, 1050.0 },  // "Oh"
-            { 2.18, 0.56, 246.9, 220.0, 680.0, 1200.0 }   // "Ah-"
+        struct Syl { double start; double dur; double baseHz; double endHz; double f1; double f2; };
+        const std::vector<Syl> guideSyls = {
+            { 0.18, 0.36, 220.0, 235.0, 700.0, 1250.0 },
+            { 0.66, 0.32, 261.6, 261.6, 480.0, 2000.0 },
+            { 1.12, 0.44, 293.7, 329.6, 350.0, 2250.0 },
+            { 1.72, 0.38, 329.6, 293.7, 560.0, 1050.0 },
+            { 2.26, 0.56, 246.9, 220.0, 680.0, 1200.0 }
         };
-        const std::vector<Syllable> dubSyls = {
-            { 0.27, 0.34, 214.0, 228.0, 720.0, 1280.0 },  // +90 ms late, -48 cents flat
-            { 0.57, 0.36, 268.0, 266.0, 490.0, 1980.0 },  // -70 ms early, +40 cents sharp
-            { 1.18, 0.40, 286.0, 320.0, 360.0, 2200.0 },  // +100 ms late, flat
-            { 1.59, 0.42, 336.0, 299.0, 570.0, 1080.0 },  // -70 ms early, sharp
-            { 2.27, 0.52, 241.0, 215.0, 695.0, 1210.0 }   // +90 ms late, flat
+        const std::vector<Syl> dubSyls = {
+            { 0.27, 0.34, 214.0, 228.0, 720.0, 1280.0 },
+            { 0.59, 0.36, 268.0, 266.0, 490.0, 1980.0 },
+            { 1.22, 0.40, 286.0, 320.0, 360.0, 2200.0 },
+            { 1.65, 0.42, 336.0, 299.0, 570.0, 1080.0 },
+            { 2.35, 0.52, 241.0, 215.0, 695.0, 1210.0 }
         };
 
-        const auto& syls = isDub ? dubSyls : guideSyls;
+        const auto& syls = (mode == 0) ? guideSyls : dubSyls;
+        const double pitchMul = (mode == 2) ? std::pow(2.0, 3.85 / 12.0) : 1.0; // slightly flat Major 3rd harmony for Dub 2!
         double phase = 0.0;
-        juce::Random rng(isDub ? 42 : 7);
+        juce::Random rng(mode == 0 ? 7 : (mode == 1 ? 42 : 99));
 
         for (const auto& s : syls)
         {
             const int i0 = juce::jlimit(0, totalSamples - 1, static_cast<int>(std::round(s.start * sr)));
             const int len = juce::jmax(64, static_cast<int>(std::round(s.dur * sr)));
             const int i1 = juce::jmin(totalSamples, i0 + len);
-
             for (int i = i0; i < i1; ++i)
             {
                 const double u = static_cast<double>(i - i0) / static_cast<double>(len);
-                // Smooth vocal syllable envelope (crisp consonant onset + natural decay)
-                const double att = juce::jmin(1.0, u / 0.08);
-                const double rel = juce::jmin(1.0, (1.0 - u) / 0.14);
-                const double env = std::sin(att * juce::MathConstants<double>::halfPi) * std::sin(rel * juce::MathConstants<double>::halfPi);
-
-                const double vibrato = 1.0 + 0.008 * std::sin(2.0 * juce::MathConstants<double>::pi * 5.4 * (i / sr));
-                const double f0 = (s.baseHz + (s.endHz - s.baseHz) * u) * vibrato;
+                const double env = std::sin(juce::jmin(1.0, u / 0.08) * juce::MathConstants<double>::halfPi)
+                                 * std::sin(juce::jmin(1.0, (1.0 - u) / 0.14) * juce::MathConstants<double>::halfPi);
+                const double vib = 1.0 + 0.007 * std::sin(2.0 * juce::MathConstants<double>::pi * 5.4 * (i / sr));
+                const double f0  = (s.baseHz + (s.endHz - s.baseHz) * u) * pitchMul * vib;
                 phase += 2.0 * juce::MathConstants<double>::pi * f0 / sr;
 
-                // Additive harmonic vocal-tract formant synthesis (rich realistic spectrum!)
                 double sample = 0.0;
                 for (int h = 1; h <= 16; ++h)
                 {
@@ -374,63 +424,80 @@ void VoxLockAudioProcessor::loadDemoVocalTakes()
                     if (hf > sr * 0.42) break;
                     const double g1 = std::exp(-0.5 * std::pow((hf - s.f1) / 140.0, 2.0));
                     const double g2 = 0.7 * std::exp(-0.5 * std::pow((hf - s.f2) / 220.0, 2.0));
-                    const double baseRoll = 0.35 / std::pow(static_cast<double>(h), 0.85);
-                    sample += (baseRoll + g1 + g2) * std::sin(phase * h);
+                    sample += (0.35 / std::pow(static_cast<double>(h), 0.85) + g1 + g2) * std::sin(phase * h);
                 }
-                // Subtle breathy consonant burst at syllable attack
                 const double breath = (u < 0.06) ? ((rng.nextFloat() * 2.0f - 1.0f) * 0.22 * (1.0 - u / 0.06)) : 0.0;
-
                 const float out = static_cast<float>((sample * 0.24 + breath) * env);
                 buf.addSample(0, i, out);
-                buf.addSample(1, i, out * (isDub ? 0.96f : 1.0f));
+                buf.addSample(1, i, out);
             }
         }
         return buf;
     };
 
-    auto guide = synthPhrase(false);
-    auto dub   = synthPhrase(true);
+    auto guide  = synthPhrase(0);
+    auto dub1   = synthPhrase(1);
+    auto dub2   = synthPhrase(2);
 
-    auto gAn = vox::FeatureAnalyzer::analyze(guide, sr);
-    auto dAn = vox::FeatureAnalyzer::analyze(dub, sr);
+    auto gAn  = vox::FeatureAnalyzer::analyze(guide, sr);
+    auto d1An = vox::FeatureAnalyzer::analyze(dub1, sr);
+    auto d2An = vox::FeatureAnalyzer::analyze(dub2, sr);
 
-    const int slot = getActiveDubSlot();
     {
         const juce::ScopedLock sl(dataLock);
         guideBuffer = guide;
         guideAnalysis = std::move(gAn);
-        dubSlots[static_cast<size_t>(slot)].rawDub = dub;
-        dubSlots[static_cast<size_t>(slot)].dubAnalysis = std::move(dAn);
-        dubSlots[static_cast<size_t>(slot)].syncPoints.clear();
-        dubSlots[static_cast<size_t>(slot)].protectedRegions.clear();
-        dubSlots[static_cast<size_t>(slot)].hasCapturedRegion = false;
+        dubSlots[0].rawDub = dub1; dubSlots[0].dubAnalysis = std::move(d1An);
+        dubSlots[0].syncPoints.clear(); dubSlots[0].protectedRegions.clear(); dubSlots[0].hasCapturedRegion = false;
+        dubSlots[1].rawDub = dub2; dubSlots[1].dubAnalysis = std::move(d2An);
+        dubSlots[1].syncPoints.clear(); dubSlots[1].protectedRegions.clear(); dubSlots[1].hasCapturedRegion = false;
     }
     {
         const juce::SpinLock::ScopedLockType pl(playbackLock);
         playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(guide);
-        playbackRawDub[static_cast<size_t>(slot)] = std::make_shared<const juce::AudioBuffer<float>>(dub);
-        playbackHasHostRegion[static_cast<size_t>(slot)] = false;
+        playbackRawDub[0] = std::make_shared<const juce::AudioBuffer<float>>(dub1);
+        playbackRawDub[1] = std::make_shared<const juce::AudioBuffer<float>>(dub2);
+        playbackHasHostRegion[0] = false;
+        playbackHasHostRegion[1] = false;
     }
 
     visualRevision.fetch_add(1, std::memory_order_relaxed);
-    setStatusMessage("Loaded Demo Vocal (5 syllables with +/-90 ms timing & pitch drift) - Aligning...");
-    requestRealign(slot);
+    setStatusMessage("Loaded Demo Stack (Dub 1: Unison Double, Dub 2: Harmony 3rd) - Aligning...");
+    requestRealignAllLoaded();
 }
 
 void VoxLockAudioProcessor::requestRealign(int slotIndex)
 {
     const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
     pendingAlignMask.fetch_or(1 << slot, std::memory_order_release);
-    lastParamTouchMs.store(juce::Time::currentTimeMillis() - 200, std::memory_order_release); // immediate!
+    lastParamTouchMs.store(juce::Time::currentTimeMillis() - 200, std::memory_order_release);
     workerWakeEvent.signal();
+}
+
+void VoxLockAudioProcessor::requestRealignAllLoaded()
+{
+    int mask = 0;
+    {
+        const juce::ScopedLock sl(dataLock);
+        for (int i = 0; i < numDubSlots; ++i)
+            if (dubSlots[static_cast<size_t>(i)].rawDub.getNumSamples() > 0)
+                mask |= (1 << i);
+    }
+    if (mask != 0)
+    {
+        pendingAlignMask.fetch_or(mask, std::memory_order_release);
+        lastParamTouchMs.store(juce::Time::currentTimeMillis() - 200, std::memory_order_release);
+        workerWakeEvent.signal();
+    }
 }
 
 void VoxLockAudioProcessor::addSyncPoint(double guideSec, double dubSec, int slotIndex)
 {
+    pushUndoSnapshot();
     const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
     {
         const juce::ScopedLock sl(dataLock);
-        dubSlots[static_cast<size_t>(slot)].syncPoints.push_back({ guideSec, dubSec });
+        dubSlots[static_cast<size_t>(slot)].syncPoints.push_back({ guideSec, dubSec, true });
     }
     visualRevision.fetch_add(1, std::memory_order_relaxed);
     requestRealign(slot);
@@ -454,6 +521,7 @@ void VoxLockAudioProcessor::removeNearestSyncPoint(double guideSec, int slotInde
             }
             if (bestDist < 0.25)
             {
+                pushUndoSnapshot();
                 pins.erase(best);
                 removed = true;
             }
@@ -468,6 +536,7 @@ void VoxLockAudioProcessor::removeNearestSyncPoint(double guideSec, int slotInde
 
 void VoxLockAudioProcessor::clearSyncPoints(int slotIndex)
 {
+    pushUndoSnapshot();
     const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
     {
         const juce::ScopedLock sl(dataLock);
@@ -477,22 +546,58 @@ void VoxLockAudioProcessor::clearSyncPoints(int slotIndex)
     requestRealign(slot);
 }
 
-void VoxLockAudioProcessor::addProtectedRegion(double startSec, double endSec, int slotIndex)
+void VoxLockAudioProcessor::addProtectedRegion(double startSec, double endSec, vox::ProtectMode mode, int slotIndex)
 {
-    const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
     const double s0 = juce::jmin(startSec, endSec);
     const double s1 = juce::jmax(startSec, endSec);
     if (s1 - s0 < 0.03) return;
+    pushUndoSnapshot();
+    const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
     {
         const juce::ScopedLock sl(dataLock);
-        dubSlots[static_cast<size_t>(slot)].protectedRegions.push_back({ s0, s1 });
+        dubSlots[static_cast<size_t>(slot)].protectedRegions.push_back({ s0, s1, mode });
     }
     visualRevision.fetch_add(1, std::memory_order_relaxed);
     requestRealign(slot);
 }
 
+void VoxLockAudioProcessor::setProtectedRegionMode(int regionIndex, vox::ProtectMode mode, int slotIndex)
+{
+    const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
+    bool changed = false;
+    {
+        const juce::ScopedLock sl(dataLock);
+        auto& regs = dubSlots[static_cast<size_t>(slot)].protectedRegions;
+        if (regionIndex >= 0 && regionIndex < static_cast<int>(regs.size()))
+        {
+            pushUndoSnapshot();
+            regs[static_cast<size_t>(regionIndex)].mode = mode;
+            changed = true;
+        }
+    }
+    if (changed) { visualRevision.fetch_add(1, std::memory_order_relaxed); requestRealign(slot); }
+}
+
+void VoxLockAudioProcessor::removeProtectedRegion(int regionIndex, int slotIndex)
+{
+    const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
+    bool changed = false;
+    {
+        const juce::ScopedLock sl(dataLock);
+        auto& regs = dubSlots[static_cast<size_t>(slot)].protectedRegions;
+        if (regionIndex >= 0 && regionIndex < static_cast<int>(regs.size()))
+        {
+            pushUndoSnapshot();
+            regs.erase(regs.begin() + regionIndex);
+            changed = true;
+        }
+    }
+    if (changed) { visualRevision.fetch_add(1, std::memory_order_relaxed); requestRealign(slot); }
+}
+
 void VoxLockAudioProcessor::clearProtectedRegions(int slotIndex)
 {
+    pushUndoSnapshot();
     const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
     {
         const juce::ScopedLock sl(dataLock);
@@ -505,8 +610,7 @@ void VoxLockAudioProcessor::clearProtectedRegions(int slotIndex)
 void VoxLockAudioProcessor::toggleAuditionPlay()
 {
     const bool next = !auditionPlaying.load(std::memory_order_relaxed);
-    if (next)
-        capturing.store(false, std::memory_order_relaxed);
+    if (next) capturing.store(false, std::memory_order_relaxed);
     auditionPlaying.store(next, std::memory_order_release);
 }
 
@@ -530,20 +634,35 @@ double VoxLockAudioProcessor::getAuditionPositionSec() const noexcept
 
 void VoxLockAudioProcessor::parameterChanged(const juce::String&, float)
 {
-    const int slot = getActiveDubSlot();
+    if (restoringUndo) return;
     lastParamTouchMs.store(juce::Time::currentTimeMillis(), std::memory_order_release);
-    pendingAlignMask.fetch_or(1 << slot, std::memory_order_release);
+    if (pGroupLink->load(std::memory_order_relaxed) > 0.5f)
+    {
+        int mask = 0;
+        const juce::ScopedLock sl(dataLock);
+        for (int i = 0; i < numDubSlots; ++i)
+            if (dubSlots[static_cast<size_t>(i)].rawDub.getNumSamples() > 0)
+                mask |= (1 << i);
+        pendingAlignMask.fetch_or(mask, std::memory_order_release);
+    }
+    else
+    {
+        pendingAlignMask.fetch_or(1 << getActiveDubSlot(), std::memory_order_release);
+    }
     workerWakeEvent.signal();
 }
 
 vox::AlignmentSettings VoxLockAudioProcessor::readCurrentSettings(int slotIndex) const
 {
     vox::AlignmentSettings s;
+    s.smartAlign         = pSmartAlign->load(std::memory_order_relaxed) > 0.5f;
+    s.alignmentRule      = static_cast<int>(std::round(pAlignRule->load(std::memory_order_relaxed)));
+    s.maxTimingDiffMs    = pMaxTimDiffMs->load(std::memory_order_relaxed);
     s.timingTightnessPct = pTimingTight->load(std::memory_order_relaxed);
     s.maxShiftMs         = pMaxShiftMs->load(std::memory_order_relaxed);
     s.warpSmoothMs       = pWarpSmoothMs->load(std::memory_order_relaxed);
-    s.phraseFlexPct      = pPhraseFlex->load(std::memory_order_relaxed);
     s.pitchMode          = static_cast<int>(std::round(pPitchMode->load(std::memory_order_relaxed)));
+    s.maxPitchDiffCents  = pMaxPitchDiffC->load(std::memory_order_relaxed);
     s.pitchTightnessPct  = pPitchTight->load(std::memory_order_relaxed);
     s.maxPitchShiftSt    = pMaxPitchSt->load(std::memory_order_relaxed);
     s.transposeSt        = pTransposeSt->load(std::memory_order_relaxed);
@@ -557,27 +676,16 @@ vox::AlignmentSettings VoxLockAudioProcessor::readCurrentSettings(int slotIndex)
     return s;
 }
 
-void VoxLockAudioProcessor::setStatusMessage(const juce::String& msg)
-{
-    const juce::ScopedLock sl(statusLock);
-    statusMessage = msg;
-}
-
-juce::String VoxLockAudioProcessor::getStatusMessage() const
-{
-    const juce::ScopedLock sl(statusLock);
-    return statusMessage;
-}
+void VoxLockAudioProcessor::setStatusMessage(const juce::String& msg) { const juce::ScopedLock sl(statusLock); statusMessage = msg; }
+juce::String VoxLockAudioProcessor::getStatusMessage() const { const juce::ScopedLock sl(statusLock); return statusMessage; }
 
 void VoxLockAudioProcessor::run()
 {
     while (!threadShouldExit())
     {
-        workerWakeEvent.wait(120);
-        if (threadShouldExit())
-            break;
+        workerWakeEvent.wait(110);
+        if (threadShouldExit()) break;
 
-        // 1. Finalize any completed sidechain capture
         if (capturePendingFinalize.exchange(false, std::memory_order_acq_rel))
         {
             const int capturedN = captureWritePos.load(std::memory_order_acquire);
@@ -606,11 +714,7 @@ void VoxLockAudioProcessor::run()
 
                 {
                     const juce::ScopedLock sl(dataLock);
-                    if (hadSc)
-                    {
-                        guideBuffer = newGuide;
-                        guideAnalysis = std::move(guideAn);
-                    }
+                    if (hadSc) { guideBuffer = newGuide; guideAnalysis = std::move(guideAn); }
                     auto& ds = dubSlots[static_cast<size_t>(slot)];
                     ds.rawDub = newDub;
                     ds.dubAnalysis = std::move(dubAn);
@@ -619,8 +723,7 @@ void VoxLockAudioProcessor::run()
                 }
                 {
                     const juce::SpinLock::ScopedLockType pl(playbackLock);
-                    if (hadSc)
-                        playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(newGuide);
+                    if (hadSc) playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(newGuide);
                     playbackRawDub[static_cast<size_t>(slot)] = std::make_shared<const juce::AudioBuffer<float>>(newDub);
                     playbackStartHostSample[static_cast<size_t>(slot)] = hostStart;
                     playbackHasHostRegion[static_cast<size_t>(slot)] = hostSet;
@@ -636,22 +739,15 @@ void VoxLockAudioProcessor::run()
             }
         }
 
-        // 2. Debounced alignment execution
         const int mask = pendingAlignMask.load(std::memory_order_acquire);
-        if (mask == 0)
-            continue;
-
-        const int64_t elapsed = juce::Time::currentTimeMillis() - lastParamTouchMs.load(std::memory_order_acquire);
-        if (elapsed < 120)
-            continue;
+        if (mask == 0) continue;
+        if (juce::Time::currentTimeMillis() - lastParamTouchMs.load(std::memory_order_acquire) < 120) continue;
 
         const int workMask = pendingAlignMask.exchange(0, std::memory_order_acq_rel);
         for (int slot = 0; slot < numDubSlots; ++slot)
         {
-            if ((workMask & (1 << slot)) == 0)
-                continue;
-            if (threadShouldExit())
-                break;
+            if ((workMask & (1 << slot)) == 0) continue;
+            if (threadShouldExit()) break;
 
             juce::AudioBuffer<float> gCopy, dCopy;
             vox::AnalysisTrack gAnCopy, dAnCopy;
@@ -659,15 +755,12 @@ void VoxLockAudioProcessor::run()
                 const juce::ScopedLock sl(dataLock);
                 if (guideBuffer.getNumSamples() <= 0 || dubSlots[static_cast<size_t>(slot)].rawDub.getNumSamples() <= 0)
                     continue;
-                gCopy = guideBuffer;
-                gAnCopy = guideAnalysis;
+                gCopy = guideBuffer; gAnCopy = guideAnalysis;
                 dCopy = dubSlots[static_cast<size_t>(slot)].rawDub;
                 dAnCopy = dubSlots[static_cast<size_t>(slot)].dubAnalysis;
             }
 
             aligning.store(true, std::memory_order_release);
-            setStatusMessage("Aligning " + dubSlots[static_cast<size_t>(slot)].label + "...");
-
             const auto settings = readCurrentSettings(slot);
             const double sr = sessionSampleRate.load(std::memory_order_relaxed);
             auto res = std::make_shared<vox::AlignmentResult>(
@@ -685,9 +778,10 @@ void VoxLockAudioProcessor::run()
             aligning.store(false, std::memory_order_release);
             visualRevision.fetch_add(1, std::memory_order_relaxed);
 
-            setStatusMessage("Aligned! Avg Shift: " + juce::String(res->stats.avgAbsShiftMs, 1)
-                             + " ms | Max: " + juce::String(res->stats.maxAbsShiftMs, 1)
-                             + " ms | Pitch: " + juce::String(res->stats.avgPitchShiftCt, 0) + " ct");
+            setStatusMessage("Aligned " + dubSlots[static_cast<size_t>(slot)].label
+                             + " | Phrases: " + juce::String(res->stats.matchedPhrases)
+                             + " | Avg Shift: " + juce::String(res->stats.avgAbsShiftMs, 1) + " ms"
+                             + " | Pitch: " + juce::String(res->stats.avgPitchShiftCt, 0) + " ct");
         }
     }
 }
@@ -698,8 +792,7 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
 
     const int numSamples = buffer.getNumSamples();
-    if (numSamples <= 0)
-        return;
+    if (numSamples <= 0) return;
 
     auto mainBus = getBusBuffer(buffer, true, 0);
     auto outBus  = getBusBuffer(buffer, false, 0);
@@ -709,38 +802,25 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     const int mainCh = mainBus.getNumChannels();
     const int outCh  = outBus.getNumChannels();
 
-    // Measure live peaks for UI meters
     float dubPk = 0.0f;
-    for (int ch = 0; ch < mainCh; ++ch)
-        dubPk = juce::jmax(dubPk, mainBus.getMagnitude(ch, 0, numSamples));
+    for (int ch = 0; ch < mainCh; ++ch) dubPk = juce::jmax(dubPk, mainBus.getMagnitude(ch, 0, numSamples));
     dubLivePeakDb.store(linToDb(dubPk), std::memory_order_relaxed);
 
     float guidePk = 0.0f;
     if (hasSidechainBus && scBus.getNumChannels() > 0)
-    {
-        for (int ch = 0; ch < scBus.getNumChannels(); ++ch)
-            guidePk = juce::jmax(guidePk, scBus.getMagnitude(ch, 0, numSamples));
-    }
+        for (int ch = 0; ch < scBus.getNumChannels(); ++ch) guidePk = juce::jmax(guidePk, scBus.getMagnitude(ch, 0, numSamples));
     guideLivePeakDb.store(linToDb(guidePk), std::memory_order_relaxed);
 
-    // Query DAW PlayHead
     bool hostIsPlaying = false;
     int64_t hostTimeSamples = 0;
     bool hasHostTime = false;
     if (auto* ph = getPlayHead())
-    {
         if (auto pos = ph->getPosition())
         {
             hostIsPlaying = pos->getIsPlaying();
-            if (auto t = pos->getTimeInSamples())
-            {
-                hostTimeSamples = *t;
-                hasHostTime = true;
-            }
+            if (auto t = pos->getTimeInSamples()) { hostTimeSamples = *t; hasHostTime = true; }
         }
-    }
 
-    // 1. SIDECHAIN ARMED CAPTURE MODE
     if (capturing.load(std::memory_order_acquire))
     {
         const int maxCap = captureMaxSamples.load(std::memory_order_relaxed);
@@ -754,46 +834,31 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
                 captureFirstHostSample.store(hostTimeSamples, std::memory_order_relaxed);
                 captureHostPosSet.store(true, std::memory_order_relaxed);
             }
-
             for (int ch = 0; ch < 2; ++ch)
             {
-                const float* srcDub = mainBus.getReadPointer(juce::jmin(ch, mainCh - 1));
-                captureDubBuf.copyFrom(ch, curPos, srcDub, canWrite);
-
+                captureDubBuf.copyFrom(ch, curPos, mainBus.getReadPointer(juce::jmin(ch, mainCh - 1)), canWrite);
                 if (hasSidechainBus && scBus.getNumChannels() > 0)
-                {
-                    const float* srcSc = scBus.getReadPointer(juce::jmin(ch, scBus.getNumChannels() - 1));
-                    captureGuideBuf.copyFrom(ch, curPos, srcSc, canWrite);
-                }
+                    captureGuideBuf.copyFrom(ch, curPos, scBus.getReadPointer(juce::jmin(ch, scBus.getNumChannels() - 1)), canWrite);
                 else
-                {
                     captureGuideBuf.clear(ch, curPos, canWrite);
-                }
             }
-
-            if (guidePk > 1.0e-4f)
-                captureHadSidechain.store(true, std::memory_order_relaxed);
-
+            if (guidePk > 1.0e-4f) captureHadSidechain.store(true, std::memory_order_relaxed);
             captureWritePos.store(curPos + canWrite, std::memory_order_release);
         }
 
-        // Pass live Dub straight through during capture
         float outPk = 0.0f;
-        for (int ch = 0; ch < outCh; ++ch)
-            outPk = juce::jmax(outPk, outBus.getMagnitude(ch, 0, numSamples));
+        for (int ch = 0; ch < outCh; ++ch) outPk = juce::jmax(outPk, outBus.getMagnitude(ch, 0, numSamples));
         outLivePeakDb.store(linToDb(outPk), std::memory_order_relaxed);
         return;
     }
 
-    // 2. PLAYBACK (Internal Audition OR DAW Transport-Synced Aligned Output)
     const int slot = getActiveDubSlot();
     const float mixWet = juce::jlimit(0.0f, 1.0f, pAlignMix->load(std::memory_order_relaxed) * 0.01f);
     const float outGain = dbToLin(pOutGainDb->load(std::memory_order_relaxed));
     const float guideMonGain = dbToLin(pGuideMonDb->load(std::memory_order_relaxed));
     const int audMode = static_cast<int>(std::round(pAuditionMode->load(std::memory_order_relaxed)));
 
-    std::shared_ptr<const juce::AudioBuffer<float>> pGuide;
-    std::shared_ptr<const juce::AudioBuffer<float>> pRawDub;
+    std::shared_ptr<const juce::AudioBuffer<float>> pGuide, pRawDub;
     std::shared_ptr<const vox::AlignmentResult> pAligned;
     int64_t regionStart = 0;
     bool hasHostRegion = false;
@@ -812,26 +877,20 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
     auto renderSampleAt = [&](int idx, int ch) noexcept -> float
     {
-        float gSamp = 0.0f;
-        if (pGuide && idx >= 0 && idx < pGuide->getNumSamples())
-            gSamp = pGuide->getSample(juce::jmin(ch, pGuide->getNumChannels() - 1), idx);
-
-        float rawSamp = 0.0f;
-        if (pRawDub && idx >= 0 && idx < pRawDub->getNumSamples())
-            rawSamp = pRawDub->getSample(juce::jmin(ch, pRawDub->getNumChannels() - 1), idx);
-
-        float alnSamp = rawSamp;
-        if (pAligned && idx >= 0 && idx < pAligned->alignedAudio.getNumSamples())
-            alnSamp = pAligned->alignedAudio.getSample(juce::jmin(ch, pAligned->alignedAudio.getNumChannels() - 1), idx);
+        float gSamp = (pGuide && idx >= 0 && idx < pGuide->getNumSamples())
+            ? pGuide->getSample(juce::jmin(ch, pGuide->getNumChannels() - 1), idx) : 0.0f;
+        float rawSamp = (pRawDub && idx >= 0 && idx < pRawDub->getNumSamples())
+            ? pRawDub->getSample(juce::jmin(ch, pRawDub->getNumChannels() - 1), idx) : 0.0f;
+        float alnSamp = (pAligned && idx >= 0 && idx < pAligned->alignedAudio.getNumSamples())
+            ? pAligned->alignedAudio.getSample(juce::jmin(ch, pAligned->alignedAudio.getNumChannels() - 1), idx) : rawSamp;
 
         const float blendedDub = rawSamp * (1.0f - mixWet) + alnSamp * mixWet;
-
         switch (audMode)
         {
-            case 0: return blendedDub * outGain;                                       // Aligned Dub
-            case 1: return (blendedDub * outGain + gSamp * guideMonGain) * 0.72f;      // Guide + Aligned
-            case 2: return rawSamp * outGain;                                          // Raw Dub
-            case 3: return gSamp * guideMonGain;                                       // Guide Only
+            case 0: return blendedDub * outGain;
+            case 1: return (blendedDub * outGain + gSamp * guideMonGain) * 0.72f;
+            case 2: return rawSamp * outGain;
+            case 3: return gSamp * guideMonGain;
             default: return blendedDub * outGain;
         }
     };
@@ -840,20 +899,14 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     {
         const int maxPlayLen = juce::jmax(pGuide ? pGuide->getNumSamples() : 0,
                                           pAligned ? pAligned->alignedAudio.getNumSamples() : 0);
-        if (maxPlayLen <= 0)
-        {
-            auditionPlaying.store(false, std::memory_order_relaxed);
-            outBus.clear();
-        }
+        if (maxPlayLen <= 0) { auditionPlaying.store(false, std::memory_order_relaxed); outBus.clear(); }
         else
         {
             int pos = auditionSamplePos.load(std::memory_order_relaxed);
             for (int i = 0; i < numSamples; ++i)
             {
-                if (pos >= maxPlayLen)
-                    pos = 0; // loop seamlessly during audition!
-                for (int ch = 0; ch < outCh; ++ch)
-                    outBus.setSample(ch, i, renderSampleAt(pos, ch));
+                if (pos >= maxPlayLen) pos = 0;
+                for (int ch = 0; ch < outCh; ++ch) outBus.setSample(ch, i, renderSampleAt(pos, ch));
                 ++pos;
             }
             auditionSamplePos.store(pos, std::memory_order_relaxed);
@@ -866,30 +919,23 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         {
             const int64_t rel = (hostTimeSamples + i) - regionStart;
             if (rel >= 0 && rel < alnLen)
-            {
-                for (int ch = 0; ch < outCh; ++ch)
-                    outBus.setSample(ch, i, renderSampleAt(static_cast<int>(rel), ch));
-            }
+                for (int ch = 0; ch < outCh; ++ch) outBus.setSample(ch, i, renderSampleAt(static_cast<int>(rel), ch));
         }
     }
 
     float outPk = 0.0f;
-    for (int ch = 0; ch < outCh; ++ch)
-        outPk = juce::jmax(outPk, outBus.getMagnitude(ch, 0, numSamples));
+    for (int ch = 0; ch < outCh; ++ch) outPk = juce::jmax(outPk, outBus.getMagnitude(ch, 0, numSamples));
     outLivePeakDb.store(linToDb(outPk), std::memory_order_relaxed);
 }
 
 bool VoxLockAudioProcessor::hasEditor() const { return true; }
-
-juce::AudioProcessorEditor* VoxLockAudioProcessor::createEditor()
-{
-    return new VoxLockAudioProcessorEditor(*this);
-}
+juce::AudioProcessorEditor* VoxLockAudioProcessor::createEditor() { return new VoxLockAudioProcessorEditor(*this); }
 
 void VoxLockAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty("activeDubSlot", getActiveDubSlot(), nullptr);
+    state.setProperty("selectedTheme", getSelectedThemeIndex(), nullptr);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destData);
 }
@@ -900,8 +946,8 @@ void VoxLockAudioProcessor::setStateInformation(const void* data, int sizeInByte
     if (xml != nullptr && xml->hasTagName(apvts.state.getType()))
     {
         auto tree = juce::ValueTree::fromXml(*xml);
-        if (tree.hasProperty("activeDubSlot"))
-            setActiveDubSlot(static_cast<int>(tree.getProperty("activeDubSlot")));
+        if (tree.hasProperty("activeDubSlot")) setActiveDubSlot(static_cast<int>(tree.getProperty("activeDubSlot")));
+        if (tree.hasProperty("selectedTheme")) setSelectedThemeIndex(static_cast<int>(tree.getProperty("selectedTheme")));
         apvts.replaceState(tree);
     }
 }

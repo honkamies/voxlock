@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VoxLock VERSION 1.0.0 LANGUAGES C CXX)
+project(VoxLock VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,6 +70,7 @@ target_sources(VoxLock
         Source/UI/VoxLookAndFeel.h
         Source/UI/VoxKnob.h
         Source/UI/WaveformAlignView.h
+        Source/UI/UpdateChecker.h
 )
 
 target_include_directories(VoxLock
@@ -108,6 +109,7 @@ add_executable(VoxLockDspTests
     Source/DSP/WarpPathSolver.h
     Source/DSP/VocalWarper.h
     Source/DSP/AlignmentEngine.h
+    Source/UI/UpdateChecker.h
 )
 
 target_include_directories(VoxLockDspTests
