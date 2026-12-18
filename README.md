@@ -4,6 +4,14 @@
 
 > **New to VoxLock in your DAW?** Read the step-by-step **[HOW_TO_USE_IN_DAW.md](HOW_TO_USE_IN_DAW.md)** guide (also built right into the plugin via the **`? HOW TO USE`** button!).
 
+## Real-World Screenshots
+
+### 3-Lane Waveform Alignment, Guide Overlay & SmartPitch Contour
+![VoxLock Waveform Alignment & SmartPitch Contour](docs/screenshots/voxlock-waveform.png)
+
+### Energy Profile Overlay Mode (Guide vs Raw Dub vs Aligned Output)
+![VoxLock Energy Profile Overlay](docs/screenshots/voxlock-energy.png)
+
 ---
 
 ## What's New in VoxLock 2.1
