@@ -221,13 +221,46 @@ public:
             g.fillEllipse(x2 - 5.0f, rBot.getCentreY() - 5.0f, 10.0f, 10.0f);
         }
 
-        // Live Audition Playhead Cursor
-        const double playSec = processor.getAuditionPositionSec();
+        // Live Playhead Cursor (synchronized 1:1 with DAW timeline playback/scrubbing, Capture, and Plugin Audition!)
+        const double playSec  = processor.getActivePlayheadSec();
+        const bool isMoving   = processor.isAnyTransportPlaying();
+        const bool isCap      = processor.isCapturing();
+        const bool isDawSync  = processor.isDawTimelineSynced();
+
+        // Auto-follow playhead smoothly when zoomed in during playback
+        if (isMoving && totalDurationSec > 0.1 && playSec >= 0.0 && playSec <= totalDurationSec)
+        {
+            const double span = viewEndSec - viewStartSec;
+            if (span < totalDurationSec - 0.05)
+            {
+                if (playSec > viewEndSec - span * 0.08 || playSec < viewStartSec)
+                {
+                    viewStartSec = juce::jlimit(0.0, juce::jmax(0.0, totalDurationSec - span), playSec - span * 0.15);
+                    viewEndSec   = juce::jmin(totalDurationSec, viewStartSec + span);
+                }
+            }
+        }
+
         if (playSec >= viewStartSec && playSec <= viewEndSec)
         {
             const float px = secToX(playSec, rulerRect.toFloat());
-            g.setColour(Colors::textPrimary().withAlpha(processor.isAuditionPlaying() ? 0.95f : 0.45f));
-            g.drawLine(px, static_cast<float>(rulerRect.getY()), px, static_cast<float>(contentRect.getBottom()), 1.5f);
+            const juce::Colour cursorCol = isCap ? Colors::captureRed()
+                                         : (isDawSync && processor.isHostPlaying() ? Colors::dubCyan()
+                                         : Colors::textPrimary());
+
+            if (isMoving)
+            {
+                g.setColour(cursorCol.withAlpha(0.24f));
+                g.drawLine(px, static_cast<float>(rulerRect.getY()), px, static_cast<float>(contentRect.getBottom()), 4.5f);
+            }
+            g.setColour(cursorCol.withAlpha(isMoving ? 0.98f : 0.65f));
+            g.drawLine(px, static_cast<float>(rulerRect.getY()), px, static_cast<float>(contentRect.getBottom()), 1.75f);
+
+            // Crisp playhead triangle handle on top ruler
+            juce::Path cap;
+            const float ry = static_cast<float>(rulerRect.getY()) + 1.0f;
+            cap.addTriangle(px - 5.5f, ry, px + 5.5f, ry, px, ry + 8.5f);
+            g.fillPath(cap);
         }
 
         // Drag-and-drop highlight overlay
@@ -472,17 +505,39 @@ private:
         const double span = viewEndSec - viewStartSec;
         const double step = (span > 12.0) ? 2.0 : ((span > 4.0) ? 0.5 : 0.2);
         const double firstTick = std::ceil(viewStartSec / step) * step;
+        const bool dawSynced = processor.isDawTimelineSynced();
+        const double originSec = dawSynced ? processor.getCaptureRegionOriginSec() : 0.0;
+
+        auto fmtTime = [](double sec) -> juce::String
+        {
+            if (sec < 60.0) return juce::String(sec, 1) + "s";
+            const int mins = static_cast<int>(sec) / 60;
+            const double rem = sec - mins * 60.0;
+            return juce::String(mins) + ":" + (rem < 10.0 ? "0" : "") + juce::String(rem, 1);
+        };
 
         g.setFont(juce::FontOptions(9.0f));
         for (double t = firstTick; t <= viewEndSec + 1e-4; t += step)
         {
             const float x = secToX(t, r);
+            if (dawSynced && x > r.getRight() - 82.0f) continue;
             g.setColour(Colors::borderBright());
             g.drawVerticalLine(static_cast<int>(x), r.getBottom() - 6.0f, r.getBottom());
             g.setColour(Colors::textMuted());
-            g.drawText(juce::String(t, 1) + "s",
-                       juce::Rectangle<float>(x + 3.0f, r.getY(), 38.0f, r.getHeight()),
+            g.drawText(fmtTime(originSec + t),
+                       juce::Rectangle<float>(x + 3.0f, r.getY(), 48.0f, r.getHeight()),
                        juce::Justification::centredLeft);
+        }
+
+        if (dawSynced)
+        {
+            auto badge = r.removeFromRight(76.0f).reduced(3.0f, 2.0f);
+            g.setColour(Colors::protectGreen().withAlpha(0.18f));
+            g.fillRoundedRectangle(badge, 4.0f);
+            g.setColour(Colors::protectGreen().withAlpha(0.85f));
+            g.drawRoundedRectangle(badge, 4.0f, 0.8f);
+            g.setFont(juce::FontOptions(8.2f, juce::Font::bold));
+            g.drawText("DAW SYNC", badge, juce::Justification::centred);
         }
     }
 

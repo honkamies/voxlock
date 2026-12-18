@@ -113,15 +113,13 @@ jobs:
         with:
           name: "VoxLock ${{ github.ref_name }}"
           body: |
-            ## VoxLock 2.1.1 — Logic Pro AU Sidechain Fix + Auto-Capture + Cross-Track Link + Built-In DAW Guide
+            ## VoxLock 2.1.2 — 60 FPS DAW-Synced Playhead + Logic Pro AU Sidechain + Auto-Capture + Cross-Track Link
 
-            ### What's New in v2.1.1 (Zero External File Uploading Required!)
-            - **Logic Pro AU Sidechain Fixed:** Enabled the secondary `Sidechain` bus by default (`isActivatedByDefault = true`) so **Logic Pro** immediately displays the **`Side Chain:`** dropdown in the top-right AU plugin header! *(If upgrading from v1.0/v2.0 in Logic Pro, run Plug-In Manager → Reset & Rescan Selection on VoxLock.)*
-            - **Auto-Start & Auto-Stop DAW Capture:** Click `CAPTURE`, press Play in your DAW, press Stop — VoxLock automatically starts on DAW Play, stops on DAW Stop, and aligns immediately!
-            - **Live Signal LEDs (`DUB IN` / `GUIDE SC` / `LINK GUIDE`):** See instantly when both DAW tracks are routed and hitting the plugin.
-            - **NEW VoxLock Link Mode (Zero Sidechain Wiring!):** Put VoxLock on your Lead track (`Mode: Link GUIDE Send`) and on any Dub/Harmony tracks (`Mode: Link DUB Align`). Click `CAPTURE` once to arm all linked tracks together, hit Play -> Stop in your DAW, and every Dub receives the Guide with sample-accurate DAW timeline synchronization (works even across Logic Pro Apple Silicon's out-of-process AUHostingService!).
-            - **Drag Aligned WAV Directly onto a DAW Track:** Grab `DRAG WAV -> DAW` and drop the aligned 24-bit vocal straight onto any DAW audio track.
-            - **Built-In `? HOW TO USE` Guide + `HOW_TO_USE_IN_DAW.md`:** Step-by-step routing instructions for Logic Pro, FL Studio, Ableton Live, Reaper, Cubase/Nuendo, and Studio One built right inside the plugin UI and included in both release zips.
+            ### What's New in v2.1.2
+            - **Lockstep 60 FPS DAW Timeline Playhead Sync (`DAW SYNC`):** When you play, scrub, or capture in your DAW (Logic Pro, Ableton, FL Studio, Reaper, Cubase, Studio One), VoxLock's playhead cursor moves at the **exact same time and exact same place** as your DAW timeline — complete with real DAW timestamps on the ruler and smooth auto-follow when zoomed in!
+            - **Seamless DAW / Plugin Transport Handoff:** Starting DAW playback automatically hands off from internal plugin audition with zero double-audio.
+            - **Logic Pro AU Sidechain Fixed:** Secondary `Sidechain` bus enabled by default so Logic Pro immediately displays the top-right `Side Chain:` menu.
+            - **Auto-Start & Auto-Stop Capture + VoxLock Link Mode + Live Signal LEDs + Drag WAV to DAW + Built-in `? HOW TO USE` Guide.**
 
             ### Downloads
             - **Windows x64 (VST3 + Standalone):** `VoxLock-Windows-x64-VST3.zip` — unzip and run `install_vst3_windows.bat` as Administrator (or copy `VoxLock.vst3` to `C:\Program Files\Common Files\VST3\`).

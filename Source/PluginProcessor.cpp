@@ -688,6 +688,17 @@ double VoxLockAudioProcessor::getAuditionPositionSec() const noexcept
     return static_cast<double>(auditionSamplePos.load(std::memory_order_relaxed)) / sr;
 }
 
+double VoxLockAudioProcessor::getActivePlayheadSec() const noexcept
+{
+    if (capturing.load(std::memory_order_relaxed))
+        return getCapturedSeconds();
+    if (auditionPlaying.load(std::memory_order_relaxed))
+        return getAuditionPositionSec();
+    if (hostPlayheadSynced.load(std::memory_order_relaxed))
+        return hostPlayheadRelSec.load(std::memory_order_relaxed);
+    return getAuditionPositionSec();
+}
+
 void VoxLockAudioProcessor::parameterChanged(const juce::String&, float)
 {
     if (restoringUndo) return;
@@ -840,6 +851,8 @@ void VoxLockAudioProcessor::run()
                     {
                         const juce::SpinLock::ScopedLockType pl(playbackLock);
                         playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(newGuide);
+                        playbackGuideStartHostSample = hostStart;
+                        playbackGuideHasHostRegion = hostSet;
                     }
 
                     vox::VoxLockLinkHub::instance().publishGuide(newGuide, guideAn, sr, hostStart, hostSet, "Linked Lead Track");
@@ -1042,6 +1055,14 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             if (auto t = pos->getTimeInSamples()) { hostTimeSamples = *t; hasHostTime = true; }
         }
     hostPlayheadKnown.store(hasHostTime, std::memory_order_relaxed);
+    const bool wasHostPlaying = prevHostTransportPlaying.exchange(hostIsPlaying, std::memory_order_relaxed);
+    hostTransportPlaying.store(hostIsPlaying, std::memory_order_relaxed);
+
+    // If user starts DAW playback while plugin internal audition was running, hand off cleanly to DAW transport!
+    if (hostIsPlaying && !wasHostPlaying && auditionPlaying.load(std::memory_order_relaxed))
+        auditionPlaying.store(false, std::memory_order_release);
+
+    const double curSr = juce::jmax(8000.0, sessionSampleRate.load(std::memory_order_relaxed));
 
     if (capturing.load(std::memory_order_acquire))
     {
@@ -1106,6 +1127,30 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     // In GuideSend mode, Lead Vocal track ALWAYS passes cleanly through untouched (unless auditioning inside plugin)
     if (role == vox::LinkRole::GuideSend && !auditionPlaying.load(std::memory_order_acquire))
     {
+        bool gHasRegion = false;
+        int64_t gStart = 0;
+        {
+            const juce::SpinLock::ScopedTryLockType tryLock(playbackLock);
+            if (tryLock.isLocked())
+            {
+                gHasRegion = playbackGuideHasHostRegion;
+                gStart     = playbackGuideStartHostSample;
+            }
+        }
+        if (hasHostTime && gHasRegion)
+        {
+            const double relSec = static_cast<double>(hostTimeSamples - gStart) / curSr;
+            hostPlayheadRelSec.store(relSec, std::memory_order_relaxed);
+            hostPlayheadSynced.store(true, std::memory_order_relaxed);
+            captureRegionOriginSec.store(static_cast<double>(gStart) / curSr, std::memory_order_relaxed);
+            if (hostIsPlaying && relSec >= 0.0)
+                auditionSamplePos.store(static_cast<int>(juce::jmax<int64_t>(0, hostTimeSamples - gStart)), std::memory_order_relaxed);
+        }
+        else
+        {
+            hostPlayheadSynced.store(false, std::memory_order_relaxed);
+        }
+
         float outPk = 0.0f;
         for (int ch = 0; ch < outCh; ++ch) outPk = juce::jmax(outPk, outBus.getMagnitude(ch, 0, numSamples));
         outLivePeakDb.store(linToDb(outPk), std::memory_order_relaxed);
@@ -1154,6 +1199,25 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             default: return blendedDub * outGain;
         }
     };
+
+    // Always keep VoxLock's timeline playhead locked 1:1 to the DAW's playhead (both playing AND scrubbing!)
+    if (hasHostTime && hasHostRegion)
+    {
+        const double relSec = static_cast<double>(hostTimeSamples - regionStart) / curSr;
+        hostPlayheadRelSec.store(relSec, std::memory_order_relaxed);
+        hostPlayheadSynced.store(true, std::memory_order_relaxed);
+        captureRegionOriginSec.store(static_cast<double>(regionStart) / curSr, std::memory_order_relaxed);
+        if (!auditionPlaying.load(std::memory_order_relaxed))
+        {
+            const int clampedSamp = static_cast<int>(juce::jmax<int64_t>(0, hostTimeSamples - regionStart));
+            auditionSamplePos.store(clampedSamp, std::memory_order_relaxed);
+        }
+    }
+    else
+    {
+        hostPlayheadSynced.store(false, std::memory_order_relaxed);
+        captureRegionOriginSec.store(0.0, std::memory_order_relaxed);
+    }
 
     if (auditionPlaying.load(std::memory_order_acquire))
     {

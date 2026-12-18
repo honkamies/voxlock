@@ -110,12 +110,17 @@ public:
     void removeProtectedRegion(int regionIndex, int slotIndex = -1);
     void clearProtectedRegions(int slotIndex = -1);
 
-    // Audition Transport Control
+    // Audition & DAW-Synced Transport Control
     void toggleAuditionPlay();
     void stopAuditionPlay();
     bool isAuditionPlaying() const noexcept { return auditionPlaying.load(std::memory_order_relaxed); }
+    bool isHostPlaying() const noexcept     { return hostTransportPlaying.load(std::memory_order_relaxed); }
+    bool isAnyTransportPlaying() const noexcept { return auditionPlaying.load(std::memory_order_relaxed) || hostTransportPlaying.load(std::memory_order_relaxed) || capturing.load(std::memory_order_relaxed); }
+    bool isDawTimelineSynced() const noexcept   { return hostPlayheadSynced.load(std::memory_order_relaxed); }
+    double getCaptureRegionOriginSec() const noexcept { return captureRegionOriginSec.load(std::memory_order_relaxed); }
     void setAuditionPositionSec(double sec);
     double getAuditionPositionSec() const noexcept;
+    double getActivePlayheadSec() const noexcept;
     double getCurrentSampleRate() const noexcept { return sessionSampleRate.load(std::memory_order_relaxed); }
 
     // Thread-safe snapshots for UI
@@ -188,6 +193,8 @@ private:
     std::array<std::shared_ptr<const vox::AlignmentResult>, numDubSlots> playbackAligned;
     std::array<int64_t, numDubSlots> playbackStartHostSample { 0, 0, 0, 0 };
     std::array<bool, numDubSlots> playbackHasHostRegion { false, false, false, false };
+    int64_t playbackGuideStartHostSample { 0 };
+    bool playbackGuideHasHostRegion { false };
 
     // Pre-allocated audio-thread capture buffers
     juce::AudioBuffer<float> captureGuideBuf;
@@ -217,9 +224,14 @@ private:
     std::atomic<int64_t> lastParamTouchMs { 0 };
     juce::WaitableEvent workerWakeEvent;
 
-    // Audition transport
+    // Audition & DAW-synced transport
     std::atomic<bool> auditionPlaying { false };
     std::atomic<int>  auditionSamplePos { 0 };
+    std::atomic<bool> hostTransportPlaying { false };
+    std::atomic<bool> prevHostTransportPlaying { false };
+    std::atomic<bool> hostPlayheadSynced { false };
+    std::atomic<double> hostPlayheadRelSec { -1.0 };
+    std::atomic<double> captureRegionOriginSec { 0.0 };
 
     std::atomic<int> activeDubSlot { 0 };
     std::atomic<int> currentPresetIndex { 0 };

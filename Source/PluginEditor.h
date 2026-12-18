@@ -29,12 +29,12 @@ private:
 
     VoxLockAudioProcessor& processor;
     vox::VoxLookAndFeel lookAndFeel;
-    vox::UpdateChecker updateChecker { "2.1.1" };
+    vox::UpdateChecker updateChecker { "2.1.2" };
     vox::UpdateChecker::Status lastUpdateStatus { vox::UpdateChecker::Status::Idle };
     juce::TooltipWindow tooltipWindow { this, 500 };
 
     // Top Header Controls
-    juce::TextButton btnUpdate    { "v2.1.1" };
+    juce::TextButton btnUpdate    { "v2.1.2" };
     juce::TextButton btnPlay      { "PLAY" };
     juce::TextButton btnStop      { "STOP" };
     juce::TextButton btnUndo      { "UNDO" };

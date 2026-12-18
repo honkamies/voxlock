@@ -236,7 +236,7 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     setResizeLimits(1160, 720, 1850, 1180);
     setSize(1340, 825);
 
-    startTimerHz(30);
+    startTimerHz(60);
 }
 
 VoxLockAudioProcessorEditor::~VoxLockAudioProcessorEditor()
@@ -304,19 +304,19 @@ void VoxLockAudioProcessorEditor::refreshUpdatePill()
     }
     else if (st == vox::UpdateChecker::Status::UpToDate)
     {
-        btnUpdate.setButtonText("v2.1.1 OK");
+        btnUpdate.setButtonText("v2.1.2 OK");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::protectGreen().withAlpha(isLight ? 0.15f : 0.18f));
         btnUpdate.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::protectGreen().darker(0.22f) : vox::Colors::protectGreen().brighter(0.20f));
     }
     else if (st == vox::UpdateChecker::Status::Checking)
     {
-        btnUpdate.setButtonText("v2.1.1 ...");
+        btnUpdate.setButtonText("v2.1.2 ...");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
         btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textMuted());
     }
     else
     {
-        btnUpdate.setButtonText("v2.1.1");
+        btnUpdate.setButtonText("v2.1.2");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
         btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textDim());
     }
