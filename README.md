@@ -1,10 +1,23 @@
-# VoxLock 2.0 — Vocal Time, SmartPitch & Formant Alignment Plugin (Windows VST3 + macOS Apple Silicon AU/VST3)
+# VoxLock 2.1 — Vocal Time, SmartPitch & Formant Alignment Plugin (Windows VST3 + macOS Apple Silicon AU/VST3)
 
-**VoxLock 2.0** is a modern vocal alignment studio plugin built with **C++20 + JUCE 8**, modeled around pro vocal-alignment workflows (SmartAlign phrase-island matching, SmartPitch unison/harmony separation, Max Timing/Pitch Difference deadbands, Process Groups, Energy Profile overlays, and Timing/Pitch Protected Areas).
+**VoxLock 2.1** is a modern vocal alignment studio plugin built with **C++20 + JUCE 8**, modeled around pro vocal-alignment workflows — with **zero external file uploading required** inside your DAW.
+
+> **New to VoxLock in your DAW?** Read the step-by-step **[HOW_TO_USE_IN_DAW.md](HOW_TO_USE_IN_DAW.md)** guide (also built right into the plugin via the **`? HOW TO USE`** button!).
 
 ---
 
-## What's New in VoxLock 2.0
+## What's New in VoxLock 2.1
+1. **1-Click DAW Auto-Capture (Auto-Start & Auto-Stop on DAW Play/Stop)**
+   - Arm **`CAPTURE`**, press **Play** in your DAW across the vocal section, press **Stop** — VoxLock automatically starts recording with DAW playback, stops the instant your DAW stops, and aligns immediately!
+   - Live **`DUB IN` / `GUIDE SC` / `LINK GUIDE`** signal LEDs right next to `CAPTURE` show instantly when both DAW tracks are connected and receiving audio.
+2. **VoxLock Link Mode — Zero Sidechain Wiring Required (`Source/DSP/VoxLockLinkHub.h`)**
+   - Put VoxLock on your **Lead Vocal** (`Mode: Link GUIDE Send` — passes audio straight through untouched) and on any **Dub / Harmony** tracks (`Mode: Link DUB Align`).
+   - Click **`CAPTURE`** on **any one** of them to arm all linked instances simultaneously, press Play → Stop in your DAW once, and every Dub track automatically receives the Guide with sample-accurate DAW timeline synchronization and aligns itself!
+3. **Drag Aligned Audio Directly to Your DAW (`DRAG WAV -> DAW`) + In-Plugin `? HOW TO USE` Guide**
+   - Drag the **`DRAG WAV -> DAW`** button directly onto any DAW audio track to drop a 24-bit aligned WAV clip without manual file saving/importing.
+   - Click **`? HOW TO USE`** anytime inside the plugin for tabbed setup steps for FL Studio, Ableton Live, Logic Pro, Reaper, Cubase/Nuendo, and Studio One.
+
+## Core Engine (VoxLock 2.0 + 2.1)
 1. **SmartAlign Phrase-Island Matching (`Source/DSP/WarpPathSolver.h`)**
    - Automatically detects voiced/active phrase islands in both Guide and Dub so partial doubles, extra ad-libs, or silence gaps align phrase-by-phrase without stretching across silence.
 2. **VocAlign-Style Alignment Rules & Max Difference Deadbands**

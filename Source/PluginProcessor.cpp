@@ -58,6 +58,8 @@ VoxLockAudioProcessor::VoxLockAudioProcessor()
     for (int i = 0; i < numDubSlots; ++i)
         dubSlots[static_cast<size_t>(i)].label = defaultNames[i];
 
+    lastHandledArmSeq = vox::VoxLockLinkHub::instance().getArmSequence();
+
     startThread(juce::Thread::Priority::normal);
 }
 
@@ -231,7 +233,32 @@ void VoxLockAudioProcessor::setActiveDubSlot(int slotIndex)
     visualRevision.fetch_add(1, std::memory_order_relaxed);
 }
 
-void VoxLockAudioProcessor::toggleCapture()
+void VoxLockAudioProcessor::setLinkRole(vox::LinkRole role)
+{
+    const int r = static_cast<int>(role);
+    linkRole.store(r, std::memory_order_release);
+
+    if (role == vox::LinkRole::GuideSend)
+        setStatusMessage("LINK: GUIDE SEND mode - Put on Lead Vocal track, press CAPTURE, then Play/Stop DAW!");
+    else if (role == vox::LinkRole::DubReceive)
+    {
+        setStatusMessage("LINK: DUB ALIGN mode - Auto-receives Guide from your Lead Vocal VoxLock instance!");
+        workerWakeEvent.signal();
+    }
+    else
+        setStatusMessage("SIDECHAIN mode - Route Guide track to Sidechain input, click CAPTURE, then Play/Stop DAW!");
+
+    visualRevision.fetch_add(1, std::memory_order_relaxed);
+}
+
+void VoxLockAudioProcessor::armCaptureFromLinkHub()
+{
+    if (capturing.load(std::memory_order_relaxed))
+        return;
+    toggleCapture(false);
+}
+
+void VoxLockAudioProcessor::toggleCapture(bool allowBroadcastArm)
 {
     if (capturing.load(std::memory_order_relaxed)) { stopCaptureAndAlign(); return; }
 
@@ -244,11 +271,28 @@ void VoxLockAudioProcessor::toggleCapture()
         captureDubBuf.setSize(2, capSamples, false, true, true);
         captureMaxSamples.store(capSamples, std::memory_order_relaxed);
     }
+
+    const auto role = getLinkRole();
+    captureRoleSnapshot.store(static_cast<int>(role), std::memory_order_release);
     captureWritePos.store(0, std::memory_order_relaxed);
     captureHostPosSet.store(false, std::memory_order_relaxed);
     captureHadSidechain.store(false, std::memory_order_relaxed);
+    captureSawHostPlay.store(false, std::memory_order_relaxed);
     capturing.store(true, std::memory_order_release);
-    setStatusMessage("CAPTURING... Play DAW (Dub on Track, Guide on Sidechain), then click STOP");
+
+    // If user armed a Linked instance (GuideSend or DubReceive), arm all peer Link instances automatically!
+    if (allowBroadcastArm && role != vox::LinkRole::Sidechain)
+    {
+        vox::VoxLockLinkHub::instance().broadcastArmCapture();
+        lastHandledArmSeq = vox::VoxLockLinkHub::instance().getArmSequence();
+    }
+
+    if (role == vox::LinkRole::GuideSend)
+        setStatusMessage("ARMED (GUIDE SEND) - Press PLAY in DAW; stops & broadcasts Guide automatically when DAW stops!");
+    else if (role == vox::LinkRole::DubReceive)
+        setStatusMessage("ARMED (LINK DUB) - Press PLAY in DAW; auto-stops & aligns to Linked Guide when DAW stops!");
+    else
+        setStatusMessage("ARMED (SIDECHAIN) - Press PLAY in DAW (Dub + Guide SC); auto-stops & aligns when DAW stops!");
 }
 
 void VoxLockAudioProcessor::stopCaptureAndAlign()
@@ -369,6 +413,18 @@ bool VoxLockAudioProcessor::exportAlignedWav(const juce::File& destFile, int slo
     writer->writeFromAudioSampleBuffer(res->alignedAudio, 0, res->alignedAudio.getNumSamples());
     setStatusMessage("Exported 24-bit WAV -> " + destFile.getFileName());
     return true;
+}
+
+juce::File VoxLockAudioProcessor::exportAlignedTempWavForDrag(int slotIndex)
+{
+    const int slot = (slotIndex >= 0 && slotIndex < numDubSlots) ? slotIndex : getActiveDubSlot();
+    auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("VoxLockDragExport");
+    if (!dir.exists())
+        dir.createDirectory();
+    auto dest = dir.getChildFile("VoxLock_Aligned_Dub" + juce::String(slot + 1) + ".wav");
+    if (exportAlignedWav(dest, slot))
+        return dest;
+    return {};
 }
 
 void VoxLockAudioProcessor::loadDemoVocalTakes()
@@ -679,13 +735,83 @@ vox::AlignmentSettings VoxLockAudioProcessor::readCurrentSettings(int slotIndex)
 void VoxLockAudioProcessor::setStatusMessage(const juce::String& msg) { const juce::ScopedLock sl(statusLock); statusMessage = msg; }
 juce::String VoxLockAudioProcessor::getStatusMessage() const { const juce::ScopedLock sl(statusLock); return statusMessage; }
 
+void VoxLockAudioProcessor::syncGuideFromLinkHubForSlot(int slotIndex, bool forceRealign)
+{
+    if (cachedLinkedGuide.audio == nullptr || cachedLinkedGuide.audio->getNumSamples() <= 0)
+        return;
+
+    const double sr = sessionSampleRate.load(std::memory_order_relaxed);
+    int64_t dubStart = 0;
+    bool dubHasStart = false;
+    int dubNumSamples = 0;
+    {
+        const juce::ScopedLock sl(dataLock);
+        const auto& ds = dubSlots[static_cast<size_t>(juce::jlimit(0, numDubSlots - 1, slotIndex))];
+        dubStart      = ds.captureStartHostSample;
+        dubHasStart   = ds.hasCapturedRegion;
+        dubNumSamples = ds.rawDub.getNumSamples();
+    }
+
+    juce::AudioBuffer<float> finalGuide;
+    vox::AnalysisTrack finalGuideAn;
+
+    // Sample-accurate DAW timeline synchronization between GuideSend and DubReceive instances!
+    if (cachedLinkedGuide.hasHostStart && dubHasStart && dubNumSamples > 0)
+    {
+        const int targetLen = juce::jmax(dubNumSamples, cachedLinkedGuide.audio->getNumSamples());
+        finalGuide = vox::VoxLockLinkHub::alignBufferToTimelineOrigin(
+            *cachedLinkedGuide.audio,
+            cachedLinkedGuide.hostStartSample,
+            dubStart,
+            targetLen);
+        finalGuideAn = vox::FeatureAnalyzer::analyze(finalGuide, sr);
+    }
+    else
+    {
+        finalGuide = *cachedLinkedGuide.audio;
+        finalGuideAn = (cachedLinkedGuide.analysis != nullptr)
+            ? *cachedLinkedGuide.analysis
+            : vox::FeatureAnalyzer::analyze(finalGuide, sr);
+    }
+
+    {
+        const juce::ScopedLock sl(dataLock);
+        guideBuffer   = finalGuide;
+        guideAnalysis = std::move(finalGuideAn);
+    }
+    {
+        const juce::SpinLock::ScopedLockType pl(playbackLock);
+        playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(finalGuide);
+    }
+
+    visualRevision.fetch_add(1, std::memory_order_relaxed);
+    if (forceRealign && dubNumSamples > 0)
+    {
+        pendingAlignMask.fetch_or(1 << slotIndex, std::memory_order_release);
+        lastParamTouchMs.store(juce::Time::currentTimeMillis() - 200, std::memory_order_release);
+    }
+}
+
 void VoxLockAudioProcessor::run()
 {
     while (!threadShouldExit())
     {
-        workerWakeEvent.wait(110);
+        workerWakeEvent.wait(90);
         if (threadShouldExit()) break;
 
+        // 1. Check cross-track 1-click Arm broadcast (for Link GuideSend & DubReceive instances)
+        const auto curRole = getLinkRole();
+        if (curRole != vox::LinkRole::Sidechain)
+        {
+            const uint64_t hubArm = vox::VoxLockLinkHub::instance().getArmSequence();
+            if (hubArm > lastHandledArmSeq)
+            {
+                lastHandledArmSeq = hubArm;
+                armCaptureFromLinkHub();
+            }
+        }
+
+        // 2. Finalize completed DAW capture
         if (capturePendingFinalize.exchange(false, std::memory_order_acq_rel))
         {
             const int capturedN = captureWritePos.load(std::memory_order_acquire);
@@ -694,48 +820,132 @@ void VoxLockAudioProcessor::run()
             const bool hadSc = captureHadSidechain.load(std::memory_order_relaxed);
             const int64_t hostStart = captureFirstHostSample.load(std::memory_order_relaxed);
             const bool hostSet = captureHostPosSet.load(std::memory_order_relaxed);
+            const auto capRole = static_cast<vox::LinkRole>(captureRoleSnapshot.load(std::memory_order_acquire));
 
             if (capturedN > static_cast<int>(sr * 0.15))
             {
-                juce::AudioBuffer<float> newDub(2, capturedN);
-                newDub.copyFrom(0, 0, captureDubBuf, 0, 0, capturedN);
-                newDub.copyFrom(1, 0, captureDubBuf, 1, 0, capturedN);
-                auto dubAn = vox::FeatureAnalyzer::analyze(newDub, sr);
-
-                juce::AudioBuffer<float> newGuide;
-                vox::AnalysisTrack guideAn;
-                if (hadSc)
+                if (capRole == vox::LinkRole::GuideSend)
                 {
-                    newGuide.setSize(2, capturedN);
+                    // Lead Vocal Guide Send instance: capture main track as Guide & broadcast to all Dub instances!
+                    juce::AudioBuffer<float> newGuide(2, capturedN);
                     newGuide.copyFrom(0, 0, captureGuideBuf, 0, 0, capturedN);
                     newGuide.copyFrom(1, 0, captureGuideBuf, 1, 0, capturedN);
-                    guideAn = vox::FeatureAnalyzer::analyze(newGuide, sr);
-                }
+                    auto guideAn = vox::FeatureAnalyzer::analyze(newGuide, sr);
 
-                {
-                    const juce::ScopedLock sl(dataLock);
-                    if (hadSc) { guideBuffer = newGuide; guideAnalysis = std::move(guideAn); }
-                    auto& ds = dubSlots[static_cast<size_t>(slot)];
-                    ds.rawDub = newDub;
-                    ds.dubAnalysis = std::move(dubAn);
-                    ds.captureStartHostSample = hostStart;
-                    ds.hasCapturedRegion = hostSet;
-                }
-                {
-                    const juce::SpinLock::ScopedLockType pl(playbackLock);
-                    if (hadSc) playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(newGuide);
-                    playbackRawDub[static_cast<size_t>(slot)] = std::make_shared<const juce::AudioBuffer<float>>(newDub);
-                    playbackStartHostSample[static_cast<size_t>(slot)] = hostStart;
-                    playbackHasHostRegion[static_cast<size_t>(slot)] = hostSet;
-                }
+                    {
+                        const juce::ScopedLock sl(dataLock);
+                        guideBuffer   = newGuide;
+                        guideAnalysis = guideAn;
+                    }
+                    {
+                        const juce::SpinLock::ScopedLockType pl(playbackLock);
+                        playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(newGuide);
+                    }
 
-                visualRevision.fetch_add(1, std::memory_order_relaxed);
-                pendingAlignMask.fetch_or(1 << slot, std::memory_order_release);
-                lastParamTouchMs.store(juce::Time::currentTimeMillis() - 200, std::memory_order_release);
+                    vox::VoxLockLinkHub::instance().publishGuide(newGuide, guideAn, sr, hostStart, hostSet, "Linked Lead Track");
+                    visualRevision.fetch_add(1, std::memory_order_relaxed);
+                    setStatusMessage("LINK SENT: Broadcast " + juce::String(capturedN / sr, 2)
+                                     + "s Guide to all Dub VoxLock instances!");
+                }
+                else
+                {
+                    // Sidechain OR Link DubReceive instance
+                    juce::AudioBuffer<float> newDub(2, capturedN);
+                    newDub.copyFrom(0, 0, captureDubBuf, 0, 0, capturedN);
+                    newDub.copyFrom(1, 0, captureDubBuf, 1, 0, capturedN);
+                    auto dubAn = vox::FeatureAnalyzer::analyze(newDub, sr);
+
+                    juce::AudioBuffer<float> newGuide;
+                    vox::AnalysisTrack guideAn;
+                    if (capRole == vox::LinkRole::Sidechain && hadSc)
+                    {
+                        newGuide.setSize(2, capturedN);
+                        newGuide.copyFrom(0, 0, captureGuideBuf, 0, 0, capturedN);
+                        newGuide.copyFrom(1, 0, captureGuideBuf, 1, 0, capturedN);
+                        guideAn = vox::FeatureAnalyzer::analyze(newGuide, sr);
+                    }
+
+                    bool hasAnyGuide = false;
+                    {
+                        const juce::ScopedLock sl(dataLock);
+                        if (capRole == vox::LinkRole::Sidechain && hadSc)
+                        {
+                            guideBuffer = newGuide;
+                            guideAnalysis = std::move(guideAn);
+                        }
+                        auto& ds = dubSlots[static_cast<size_t>(slot)];
+                        ds.rawDub = newDub;
+                        ds.dubAnalysis = std::move(dubAn);
+                        ds.captureStartHostSample = hostStart;
+                        ds.hasCapturedRegion = hostSet;
+                        hasAnyGuide = (guideBuffer.getNumSamples() > 0);
+                    }
+                    {
+                        const juce::SpinLock::ScopedLockType pl(playbackLock);
+                        if (capRole == vox::LinkRole::Sidechain && hadSc)
+                            playbackGuide = std::make_shared<const juce::AudioBuffer<float>>(newGuide);
+                        playbackRawDub[static_cast<size_t>(slot)] = std::make_shared<const juce::AudioBuffer<float>>(newDub);
+                        playbackStartHostSample[static_cast<size_t>(slot)] = hostStart;
+                        playbackHasHostRegion[static_cast<size_t>(slot)] = hostSet;
+                    }
+
+                    visualRevision.fetch_add(1, std::memory_order_relaxed);
+
+                    if (capRole == vox::LinkRole::DubReceive)
+                    {
+                        // Pull latest Linked Guide (if already published) and align on exact DAW timeline!
+                        vox::SharedGuidePayload latest;
+                        if (vox::VoxLockLinkHub::instance().fetchGuide(0, latest))
+                        {
+                            cachedLinkedGuide = latest;
+                            lastSyncedGuideRev = latest.revision;
+                            syncGuideFromLinkHubForSlot(slot, true);
+                        }
+                        else if (hasAnyGuide)
+                        {
+                            pendingAlignMask.fetch_or(1 << slot, std::memory_order_release);
+                            lastParamTouchMs.store(juce::Time::currentTimeMillis() - 200, std::memory_order_release);
+                        }
+                        else
+                        {
+                            setStatusMessage("Captured Dub (" + juce::String(capturedN / sr, 1)
+                                             + "s) - waiting for GUIDE SEND instance to broadcast Guide!");
+                        }
+                    }
+                    else
+                    {
+                        if (!hadSc && !hasAnyGuide)
+                        {
+                            setStatusMessage("Captured Dub (" + juce::String(capturedN / sr, 1)
+                                             + "s), but NO Guide Sidechain signal! Route Guide to Sidechain or use LINK mode (? GUIDE)");
+                        }
+                        else
+                        {
+                            pendingAlignMask.fetch_or(1 << slot, std::memory_order_release);
+                            lastParamTouchMs.store(juce::Time::currentTimeMillis() - 200, std::memory_order_release);
+                        }
+                    }
+                }
             }
             else
             {
-                setStatusMessage("Capture too short (< 0.15 s) - play audio while CAPTURING");
+                setStatusMessage("Capture too short (< 0.15 s) - press PLAY in DAW while ARMED");
+            }
+        }
+
+        // 3. Auto-sync incoming Guide from VoxLockLinkHub when in DubReceive mode!
+        if (curRole == vox::LinkRole::DubReceive && !capturing.load(std::memory_order_relaxed))
+        {
+            const uint64_t hubRev = vox::VoxLockLinkHub::instance().getLatestGuideRevision();
+            if (hubRev > lastSyncedGuideRev)
+            {
+                vox::SharedGuidePayload payload;
+                if (vox::VoxLockLinkHub::instance().fetchGuide(lastSyncedGuideRev, payload))
+                {
+                    cachedLinkedGuide = payload;
+                    lastSyncedGuideRev = payload.revision;
+                    syncGuideFromLinkHubForSlot(getActiveDubSlot(), true);
+                }
             }
         }
 
@@ -797,19 +1007,30 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     auto mainBus = getBusBuffer(buffer, true, 0);
     auto outBus  = getBusBuffer(buffer, false, 0);
     const bool hasSidechainBus = (getBusCount(true) > 1 && getBus(true, 1)->isEnabled());
+    sidechainBusActive.store(hasSidechainBus, std::memory_order_relaxed);
     juce::AudioBuffer<float> scBus = hasSidechainBus ? getBusBuffer(buffer, true, 1) : juce::AudioBuffer<float>();
 
     const int mainCh = mainBus.getNumChannels();
     const int outCh  = outBus.getNumChannels();
+    const auto role  = getLinkRole();
 
-    float dubPk = 0.0f;
-    for (int ch = 0; ch < mainCh; ++ch) dubPk = juce::jmax(dubPk, mainBus.getMagnitude(ch, 0, numSamples));
-    dubLivePeakDb.store(linToDb(dubPk), std::memory_order_relaxed);
+    float mainPk = 0.0f;
+    for (int ch = 0; ch < mainCh; ++ch) mainPk = juce::jmax(mainPk, mainBus.getMagnitude(ch, 0, numSamples));
 
-    float guidePk = 0.0f;
+    float scPk = 0.0f;
     if (hasSidechainBus && scBus.getNumChannels() > 0)
-        for (int ch = 0; ch < scBus.getNumChannels(); ++ch) guidePk = juce::jmax(guidePk, scBus.getMagnitude(ch, 0, numSamples));
-    guideLivePeakDb.store(linToDb(guidePk), std::memory_order_relaxed);
+        for (int ch = 0; ch < scBus.getNumChannels(); ++ch) scPk = juce::jmax(scPk, scBus.getMagnitude(ch, 0, numSamples));
+
+    if (role == vox::LinkRole::GuideSend)
+    {
+        guideLivePeakDb.store(linToDb(mainPk), std::memory_order_relaxed);
+        dubLivePeakDb.store(-96.0f, std::memory_order_relaxed);
+    }
+    else
+    {
+        dubLivePeakDb.store(linToDb(mainPk), std::memory_order_relaxed);
+        guideLivePeakDb.store(linToDb(scPk), std::memory_order_relaxed);
+    }
 
     bool hostIsPlaying = false;
     int64_t hostTimeSamples = 0;
@@ -820,32 +1041,71 @@ void VoxLockAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
             hostIsPlaying = pos->getIsPlaying();
             if (auto t = pos->getTimeInSamples()) { hostTimeSamples = *t; hasHostTime = true; }
         }
+    hostPlayheadKnown.store(hasHostTime, std::memory_order_relaxed);
 
     if (capturing.load(std::memory_order_acquire))
     {
         const int maxCap = captureMaxSamples.load(std::memory_order_relaxed);
         const int curPos = captureWritePos.load(std::memory_order_relaxed);
         const int canWrite = juce::jmin(numSamples, maxCap - curPos);
+        const auto capRole = static_cast<vox::LinkRole>(captureRoleSnapshot.load(std::memory_order_acquire));
 
         if (canWrite > 0 && (hostIsPlaying || !hasHostTime))
         {
+            if (hostIsPlaying)
+                captureSawHostPlay.store(true, std::memory_order_relaxed);
+
             if (!captureHostPosSet.load(std::memory_order_relaxed) && hasHostTime)
             {
                 captureFirstHostSample.store(hostTimeSamples, std::memory_order_relaxed);
                 captureHostPosSet.store(true, std::memory_order_relaxed);
             }
+
             for (int ch = 0; ch < 2; ++ch)
             {
-                captureDubBuf.copyFrom(ch, curPos, mainBus.getReadPointer(juce::jmin(ch, mainCh - 1)), canWrite);
-                if (hasSidechainBus && scBus.getNumChannels() > 0)
-                    captureGuideBuf.copyFrom(ch, curPos, scBus.getReadPointer(juce::jmin(ch, scBus.getNumChannels() - 1)), canWrite);
+                const float* mainPtr = mainBus.getReadPointer(juce::jmin(ch, mainCh - 1));
+                if (capRole == vox::LinkRole::GuideSend)
+                {
+                    captureGuideBuf.copyFrom(ch, curPos, mainPtr, canWrite);
+                    captureDubBuf.clear(ch, curPos, canWrite);
+                }
                 else
-                    captureGuideBuf.clear(ch, curPos, canWrite);
+                {
+                    captureDubBuf.copyFrom(ch, curPos, mainPtr, canWrite);
+                    if (capRole == vox::LinkRole::Sidechain && hasSidechainBus && scBus.getNumChannels() > 0)
+                        captureGuideBuf.copyFrom(ch, curPos, scBus.getReadPointer(juce::jmin(ch, scBus.getNumChannels() - 1)), canWrite);
+                    else
+                        captureGuideBuf.clear(ch, curPos, canWrite);
+                }
             }
-            if (guidePk > 1.0e-4f) captureHadSidechain.store(true, std::memory_order_relaxed);
+            if (capRole == vox::LinkRole::GuideSend && mainPk > 1.0e-4f)
+                captureHadSidechain.store(true, std::memory_order_relaxed);
+            else if (capRole == vox::LinkRole::Sidechain && scPk > 1.0e-4f)
+                captureHadSidechain.store(true, std::memory_order_relaxed);
+
             captureWritePos.store(curPos + canWrite, std::memory_order_release);
         }
+        else if (hasHostTime && !hostIsPlaying && captureSawHostPlay.load(std::memory_order_relaxed))
+        {
+            // AUTO-STOP ON DAW TRANSPORT STOP! Immediately finalize & trigger alignment!
+            const double sr = juce::jmax(8000.0, sessionSampleRate.load(std::memory_order_relaxed));
+            if (curPos > static_cast<int>(sr * 0.15))
+            {
+                capturing.store(false, std::memory_order_release);
+                capturePendingFinalize.store(true, std::memory_order_release);
+                workerWakeEvent.signal();
+            }
+        }
 
+        float outPk = 0.0f;
+        for (int ch = 0; ch < outCh; ++ch) outPk = juce::jmax(outPk, outBus.getMagnitude(ch, 0, numSamples));
+        outLivePeakDb.store(linToDb(outPk), std::memory_order_relaxed);
+        return;
+    }
+
+    // In GuideSend mode, Lead Vocal track ALWAYS passes cleanly through untouched (unless auditioning inside plugin)
+    if (role == vox::LinkRole::GuideSend && !auditionPlaying.load(std::memory_order_acquire))
+    {
         float outPk = 0.0f;
         for (int ch = 0; ch < outCh; ++ch) outPk = juce::jmax(outPk, outBus.getMagnitude(ch, 0, numSamples));
         outLivePeakDb.store(linToDb(outPk), std::memory_order_relaxed);
@@ -936,6 +1196,7 @@ void VoxLockAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     state.setProperty("activeDubSlot", getActiveDubSlot(), nullptr);
     state.setProperty("selectedTheme", getSelectedThemeIndex(), nullptr);
+    state.setProperty("linkRole", static_cast<int>(getLinkRole()), nullptr);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destData);
 }
@@ -948,6 +1209,7 @@ void VoxLockAudioProcessor::setStateInformation(const void* data, int sizeInByte
         auto tree = juce::ValueTree::fromXml(*xml);
         if (tree.hasProperty("activeDubSlot")) setActiveDubSlot(static_cast<int>(tree.getProperty("activeDubSlot")));
         if (tree.hasProperty("selectedTheme")) setSelectedThemeIndex(static_cast<int>(tree.getProperty("selectedTheme")));
+        if (tree.hasProperty("linkRole"))      setLinkRole(static_cast<vox::LinkRole>(static_cast<int>(tree.getProperty("linkRole"))));
         apvts.replaceState(tree);
     }
 }

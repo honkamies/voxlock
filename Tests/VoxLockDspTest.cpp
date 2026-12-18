@@ -3,6 +3,7 @@
 #include <vector>
 #include "Parameters.h"
 #include "DSP/AlignmentEngine.h"
+#include "DSP/VoxLockLinkHub.h"
 #include "UI/UpdateChecker.h"
 
 namespace
@@ -303,14 +304,46 @@ int main()
         assertCond(checkFinite(res.alignedAudio), "Output remains strictly finite even with conflicting Sync Pins");
     }
 
-    // TEST 8: GitHub UpdateChecker SemVer comparison
+    // TEST 8: VoxLockLinkHub Cross-Track Bridge & Sample-Accurate DAW Timeline Alignment
     {
-        assertCond(vox::UpdateChecker::isNewerVersion("v2.1.0", "2.0.0"),  "UpdateChecker: v2.1.0 > 2.0.0");
-        assertCond(vox::UpdateChecker::isNewerVersion("v2.0.1", "2.0.0"),  "UpdateChecker: v2.0.1 > 2.0.0");
-        assertCond(!vox::UpdateChecker::isNewerVersion("v2.0.0", "2.0.0"), "UpdateChecker: v2.0.0 == 2.0.0 (not newer)");
-        assertCond(!vox::UpdateChecker::isNewerVersion("v1.9.9", "2.0.0"), "UpdateChecker: v1.9.9 < 2.0.0");
+        auto& hub = vox::VoxLockLinkHub::instance();
+        hub.resetMemoryForTests();
+
+        // Build a 1-second Guide with an impulse burst at sample 2400
+        juce::AudioBuffer<float> gBuf(2, 48000);
+        gBuf.clear();
+        gBuf.setSample(0, 2400, 0.85f);
+        gBuf.setSample(1, 2400, 0.85f);
+        auto gAn = vox::FeatureAnalyzer::analyze(gBuf, sr);
+
+        // Publish Guide captured starting at DAW sample 100500
+        hub.publishGuide(gBuf, gAn, sr, 100500, true, "Test Lead");
+        assertCond(hub.hasPublishedGuide(), "VoxLockLinkHub reports published Guide available");
+
+        vox::SharedGuidePayload fetched;
+        const bool okFetch = hub.fetchGuide(0, fetched);
+        assertCond(okFetch && fetched.audio != nullptr && fetched.hostStartSample == 100500,
+                   "VoxLockLinkHub fetched Guide payload with exact DAW hostStartSample");
+
+        // Case A: Dub started 500 samples EARLIER (at 100000) -> Guide impulse at 2400 must land at 2400 + 500 = 2900!
+        auto alignedA = vox::VoxLockLinkHub::alignBufferToTimelineOrigin(*fetched.audio, fetched.hostStartSample, 100000, 48000);
+        assertCond(std::abs(alignedA.getSample(0, 2900) - 0.85f) < 1e-4f && std::abs(alignedA.getSample(0, 2400)) < 1e-5f,
+                   "VoxLockLinkHub positive timeline offset aligned Guide impulse sample-accurately (+500 samples)");
+
+        // Case B: Dub started 400 samples LATER (at 100900) -> Guide impulse at 2400 must land at 2400 - 400 = 2000!
+        auto alignedB = vox::VoxLockLinkHub::alignBufferToTimelineOrigin(*fetched.audio, fetched.hostStartSample, 100900, 48000);
+        assertCond(std::abs(alignedB.getSample(0, 2000) - 0.85f) < 1e-4f && std::abs(alignedB.getSample(0, 2400)) < 1e-5f,
+                   "VoxLockLinkHub negative timeline offset aligned Guide impulse sample-accurately (-400 samples)");
     }
 
-    std::cout << (failures == 0 ? "ALL VOXLOCK 2.0 DSP TESTS PASSED!\n" : "VOXLOCK 2.0 DSP TESTS FAILED: " + std::to_string(failures) + "\n");
+    // TEST 9: GitHub UpdateChecker SemVer comparison
+    {
+        assertCond(vox::UpdateChecker::isNewerVersion("v2.2.0", "2.1.0"),  "UpdateChecker: v2.2.0 > 2.1.0");
+        assertCond(vox::UpdateChecker::isNewerVersion("v2.1.1", "2.1.0"),  "UpdateChecker: v2.1.1 > 2.1.0");
+        assertCond(!vox::UpdateChecker::isNewerVersion("v2.1.0", "2.1.0"), "UpdateChecker: v2.1.0 == 2.1.0 (not newer)");
+        assertCond(!vox::UpdateChecker::isNewerVersion("v2.0.0", "2.1.0"), "UpdateChecker: v2.0.0 < 2.1.0");
+    }
+
+    std::cout << (failures == 0 ? "ALL VOXLOCK 2.1 DSP & LINK TESTS PASSED!\n" : "VOXLOCK 2.1 TESTS FAILED: " + std::to_string(failures) + "\n");
     return failures;
 }

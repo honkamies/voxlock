@@ -41,6 +41,7 @@ jobs:
           cp -R build/VoxLock_artefacts/Release/VST3/VoxLock.vst3 stage/VoxLock-macOS-AppleSilicon/
           cp -R build/VoxLock_artefacts/Release/Standalone/VoxLock.app stage/VoxLock-macOS-AppleSilicon/
           cp README.md stage/VoxLock-macOS-AppleSilicon/
+          cp HOW_TO_USE_IN_DAW.md stage/VoxLock-macOS-AppleSilicon/
           codesign --force --deep --sign - stage/VoxLock-macOS-AppleSilicon/VoxLock.component
           codesign --force --deep --sign - stage/VoxLock-macOS-AppleSilicon/VoxLock.vst3
           codesign --force --deep --sign - stage/VoxLock-macOS-AppleSilicon/VoxLock.app
@@ -78,6 +79,7 @@ jobs:
           Copy-Item -Force build/VoxLock_artefacts/Release/Standalone/VoxLock.exe stage/VoxLock-Windows-x64/dist/windows/VoxLock.exe
           Copy-Item -Force install_vst3_windows.bat stage/VoxLock-Windows-x64/install_vst3_windows.bat
           Copy-Item -Force README.md stage/VoxLock-Windows-x64/README.md
+          Copy-Item -Force HOW_TO_USE_IN_DAW.md stage/VoxLock-Windows-x64/HOW_TO_USE_IN_DAW.md
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Compress-Archive -Path stage/VoxLock-Windows-x64 -DestinationPath release-assets/VoxLock-Windows-x64-VST3.zip -Force
           Get-ChildItem release-assets
@@ -111,15 +113,15 @@ jobs:
         with:
           name: "VoxLock ${{ github.ref_name }}"
           body: |
-            ## VoxLock 2.0 — Vocal Time, SmartPitch & Formant Alignment Plugin
+            ## VoxLock 2.1 — Effortless In-DAW Two-Track Capture, Cross-Track Link & Built-In DAW Guide
 
-            ### Highlights in v2.0.0
-            - **SmartAlign Phrase-Island Matching:** Automatically matches active vocal phrases across silence gaps & partial dubs.
-            - **Alignment Rules & Max Difference Deadbands:** 5 VocAlign-style Alignment Rules (`Low/Normal/High Flexibility`, `Max Compression`, `Max Expansion`) + true `Max Timing Diff (0–150 ms)` & `Max Pitch Diff (0–100 ct)` deadbands.
-            - **SmartPitch Unison vs Harmony Engine:** Auto-separates unison doubles from harmonies (`Unison Only` or `Unison + Auto-Tune Harmonies`) with cepstral **Formant Lock**.
-            - **Process Group Link + Undo/Redo:** Link all 4 Dub slots (`GROUP LINK`) and step freely through parameter/pin/zone history.
-            - **3 Live Visual Views & Interactive Guardrails:** `WAVEFORM` (with Guide Gold outline overlay), `ENERGY` (Guide/Dub/Aligned dB overlay), `PITCH` (semitone grid), validated Sync Pins with conflict warnings, and right-click Protected Areas (`Timing+Pitch` / `Timing Only` / `Pitch Only`).
-            - **3 Live Themes + Auto Update Sniffer:** Switch between *Obsidian Neon*, *Arctic White*, and *Blood Metal*, with automatic GitHub Release update detection.
+            ### What's New in v2.1.0 (Zero External File Uploading Required!)
+            - **Auto-Start & Auto-Stop DAW Capture:** Click `CAPTURE`, press Play in your DAW, press Stop — VoxLock automatically starts on DAW Play, stops on DAW Stop, and aligns immediately!
+            - **Live Signal LEDs (`DUB IN` / `GUIDE SC` / `LINK GUIDE`):** See instantly when both DAW tracks are routed and hitting the plugin.
+            - **NEW VoxLock Link Mode (Zero Sidechain Wiring!):** Put VoxLock on your Lead track (`Mode: Link GUIDE Send`) and on any Dub/Harmony tracks (`Mode: Link DUB Align`). Click `CAPTURE` once to arm all linked tracks together, hit Play -> Stop in your DAW, and every Dub receives the Guide with sample-accurate DAW timeline synchronization!
+            - **Drag Aligned WAV Directly onto a DAW Track:** Grab `DRAG WAV -> DAW` and drop the aligned 24-bit vocal straight onto any DAW audio track.
+            - **Built-In `? HOW TO USE` Guide + `HOW_TO_USE_IN_DAW.md`:** Step-by-step routing instructions for FL Studio, Ableton Live, Logic Pro, Reaper, Cubase/Nuendo, and Studio One built right inside the plugin UI and included in both release zips.
+            - Includes all **VoxLock 2.0** features: SmartAlign phrase-island matching, 5 Alignment Rules, Max Timing/Pitch Diff deadbands, SmartPitch Unison vs Harmony tuning, Process Group Link, Undo/Redo, Waveform/Energy/Pitch views, 3 live themes, and GitHub update sniffer.
 
             ### Downloads
             - **Windows x64 (VST3 + Standalone):** `VoxLock-Windows-x64-VST3.zip` — unzip and run `install_vst3_windows.bat` as Administrator (or copy `VoxLock.vst3` to `C:\Program Files\Common Files\VST3\`).

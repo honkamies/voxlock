@@ -5,6 +5,7 @@
 #include "Parameters.h"
 #include "DSP/AlignmentTypes.h"
 #include "DSP/AlignmentEngine.h"
+#include "DSP/VoxLockLinkHub.h"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -65,6 +66,13 @@ public:
     int getSelectedThemeIndex() const noexcept { return selectedThemeIndex.load(std::memory_order_relaxed); }
     void setSelectedThemeIndex(int idx) noexcept { selectedThemeIndex.store(juce::jlimit(0, 2, idx), std::memory_order_relaxed); }
 
+    // DAW Input / Multi-Track Link Role (0=Sidechain, 1=Link GUIDE Send, 2=Link DUB Align)
+    vox::LinkRole getLinkRole() const noexcept { return static_cast<vox::LinkRole>(linkRole.load(std::memory_order_relaxed)); }
+    void setLinkRole(vox::LinkRole role);
+    bool isSidechainBusEnabled() const noexcept { return sidechainBusActive.load(std::memory_order_relaxed); }
+    bool isLinkGuideAvailable() const { return vox::VoxLockLinkHub::instance().hasPublishedGuide(); }
+    bool isWaitingForHostPlay() const noexcept { return capturing.load(std::memory_order_relaxed) && !captureSawHostPlay.load(std::memory_order_relaxed) && hostPlayheadKnown.load(std::memory_order_relaxed); }
+
     // Multi-Dub Stack selection (0..3)
     int getActiveDubSlot() const noexcept { return activeDubSlot.load(std::memory_order_relaxed); }
     void setActiveDubSlot(int slotIndex);
@@ -76,17 +84,19 @@ public:
     void performUndo();
     void performRedo();
 
-    // Sidechain Capture Control
-    void toggleCapture();
+    // Sidechain & VoxLock Link Capture Control (Auto-Starts & Auto-Stops on DAW Play/Stop!)
+    void toggleCapture(bool allowBroadcastArm = true);
+    void armCaptureFromLinkHub();
     void stopCaptureAndAlign();
     bool isCapturing() const noexcept { return capturing.load(std::memory_order_relaxed); }
     bool isAligning() const noexcept  { return aligning.load(std::memory_order_relaxed); }
     double getCapturedSeconds() const noexcept;
 
-    // File I/O & Built-in Demo Vocal
+    // File I/O, Drag-to-DAW & Built-in Demo Vocal
     bool loadGuideFromFile(const juce::File& file);
     bool loadDubFromFile(const juce::File& file, int slotIndex = -1);
     bool exportAlignedWav(const juce::File& destFile, int slotIndex = -1);
+    juce::File exportAlignedTempWavForDrag(int slotIndex = -1);
     void loadDemoVocalTakes();
 
     // Alignment Trigger & Guardrail Editing
@@ -187,8 +197,19 @@ private:
     std::atomic<int64_t> captureFirstHostSample { 0 };
     std::atomic<bool> captureHostPosSet { false };
     std::atomic<bool> captureHadSidechain { false };
+    std::atomic<bool> captureSawHostPlay { false };
+    std::atomic<bool> hostPlayheadKnown { false };
+    std::atomic<bool> sidechainBusActive { false };
     std::atomic<bool> capturing { false };
     std::atomic<bool> capturePendingFinalize { false };
+    std::atomic<int>  captureRoleSnapshot { 0 };
+
+    // VoxLock Link Multi-Track Sync State
+    std::atomic<int> linkRole { static_cast<int>(vox::LinkRole::Sidechain) };
+    uint64_t lastSyncedGuideRev { 0 };
+    uint64_t lastHandledArmSeq  { 0 };
+    vox::SharedGuidePayload cachedLinkedGuide;
+    void syncGuideFromLinkHubForSlot(int slotIndex, bool forceRealign);
 
     // Background worker coordination
     std::atomic<bool> aligning { false };

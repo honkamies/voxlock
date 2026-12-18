@@ -6,6 +6,7 @@
 #include "UI/VoxKnob.h"
 #include "UI/WaveformAlignView.h"
 #include "UI/UpdateChecker.h"
+#include "UI/HowToGuideDialog.h"
 #include <array>
 
 class VoxLockAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -28,13 +29,12 @@ private:
 
     VoxLockAudioProcessor& processor;
     vox::VoxLookAndFeel lookAndFeel;
-    vox::UpdateChecker updateChecker { "2.0.0" };
+    vox::UpdateChecker updateChecker { "2.1.0" };
     vox::UpdateChecker::Status lastUpdateStatus { vox::UpdateChecker::Status::Idle };
     juce::TooltipWindow tooltipWindow { this, 500 };
 
     // Top Header Controls
-    juce::TextButton btnUpdate    { "v2.0.0" };
-    juce::TextButton btnCapture   { "CAPTURE" };
+    juce::TextButton btnUpdate    { "v2.1.0" };
     juce::TextButton btnPlay      { "PLAY" };
     juce::TextButton btnStop      { "STOP" };
     juce::TextButton btnUndo      { "UNDO" };
@@ -45,6 +45,12 @@ private:
     juce::TextButton btnExportWav { "EXPORT" };
     juce::ComboBox   presetBox;
     juce::ComboBox   themeBox;
+
+    // DAW Capture & Cross-Track Link Strip
+    juce::ComboBox   linkRoleBox;
+    juce::TextButton btnCapture   { "CAPTURE" };
+    vox::DragToDawButton dragToDawBtn;
+    juce::TextButton btnHowTo     { "? HOW TO USE" };
 
     // Multi-Dub Stack Tabs, Process Group, Display Modes & Edit Tools
     std::array<juce::TextButton, VoxLockAudioProcessor::numDubSlots> slotButtons;
@@ -83,7 +89,10 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> auditionModeAttach;
     vox::VoxKnob kAlignMix, kOutGain, kGuideMon;
 
-    juce::Rectangle<int> cardTimingRect, cardPitchRect, cardOutputRect, statusBarRect;
+    // In-Plugin Interactive DAW Guide Overlay (always on top when open)
+    vox::HowToGuideOverlay howToOverlay;
+
+    juce::Rectangle<int> dawBarRect, signalLedRect, cardTimingRect, cardPitchRect, cardOutputRect, statusBarRect;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 
