@@ -304,19 +304,19 @@ void VoxLockAudioProcessorEditor::refreshUpdatePill()
     }
     else if (st == vox::UpdateChecker::Status::UpToDate)
     {
-        btnUpdate.setButtonText("v2.1.0 OK");
+        btnUpdate.setButtonText("v2.1.1 OK");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::protectGreen().withAlpha(isLight ? 0.15f : 0.18f));
         btnUpdate.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::protectGreen().darker(0.22f) : vox::Colors::protectGreen().brighter(0.20f));
     }
     else if (st == vox::UpdateChecker::Status::Checking)
     {
-        btnUpdate.setButtonText("v2.1.0 ...");
+        btnUpdate.setButtonText("v2.1.1 ...");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
         btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textMuted());
     }
     else
     {
-        btnUpdate.setButtonText("v2.1.0");
+        btnUpdate.setButtonText("v2.1.1");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
         btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textDim());
     }
@@ -457,7 +457,7 @@ void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
             if (guideHot)
                 drawLedPill(rightHalf, vox::Colors::protectGreen(), "GUIDE SC: LIVE", true);
             else if (scBusOn)
-                drawLedPill(rightHalf, vox::Colors::guideGold(), "GUIDE SC: CONNECTED", true);
+                drawLedPill(rightHalf, vox::Colors::guideGold(), "GUIDE SC: READY (PICK IN DAW)", true);
             else
                 drawLedPill(rightHalf, vox::Colors::captureRed(), "GUIDE SC: NOT ROUTED", false);
         }
@@ -580,7 +580,7 @@ void VoxLockAudioProcessorEditor::resized()
         dragToDawBtn.setBounds(d.removeFromRight(136).reduced(2, 0));
         d.removeFromRight(10);
 
-        signalLedRect = d.removeFromLeft(juce::jmin(310, d.getWidth()));
+        signalLedRect = d.removeFromLeft(juce::jmin(350, d.getWidth()));
     }
 
     // Bottom Status Bar (24 px)

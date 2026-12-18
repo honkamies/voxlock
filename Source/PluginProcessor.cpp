@@ -19,7 +19,7 @@ VoxLockAudioProcessor::VoxLockAudioProcessor()
     : AudioProcessor(BusesProperties()
                      .withInput("Dub Input", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)
-                     .withInput("Guide Sidechain", juce::AudioChannelSet::stereo(), false)),
+                     .withInput("Sidechain", juce::AudioChannelSet::stereo(), true)),
       juce::Thread("VoxLockAlignWorker"),
       apvts(*this, nullptr, "VoxLockState", vox::createParameterLayout())
 {

@@ -113,15 +113,15 @@ jobs:
         with:
           name: "VoxLock ${{ github.ref_name }}"
           body: |
-            ## VoxLock 2.1 — Effortless In-DAW Two-Track Capture, Cross-Track Link & Built-In DAW Guide
+            ## VoxLock 2.1.1 — Logic Pro AU Sidechain Fix + Auto-Capture + Cross-Track Link + Built-In DAW Guide
 
-            ### What's New in v2.1.0 (Zero External File Uploading Required!)
+            ### What's New in v2.1.1 (Zero External File Uploading Required!)
+            - **Logic Pro AU Sidechain Fixed:** Enabled the secondary `Sidechain` bus by default (`isActivatedByDefault = true`) so **Logic Pro** immediately displays the **`Side Chain:`** dropdown in the top-right AU plugin header! *(If upgrading from v1.0/v2.0 in Logic Pro, run Plug-In Manager → Reset & Rescan Selection on VoxLock.)*
             - **Auto-Start & Auto-Stop DAW Capture:** Click `CAPTURE`, press Play in your DAW, press Stop — VoxLock automatically starts on DAW Play, stops on DAW Stop, and aligns immediately!
             - **Live Signal LEDs (`DUB IN` / `GUIDE SC` / `LINK GUIDE`):** See instantly when both DAW tracks are routed and hitting the plugin.
-            - **NEW VoxLock Link Mode (Zero Sidechain Wiring!):** Put VoxLock on your Lead track (`Mode: Link GUIDE Send`) and on any Dub/Harmony tracks (`Mode: Link DUB Align`). Click `CAPTURE` once to arm all linked tracks together, hit Play -> Stop in your DAW, and every Dub receives the Guide with sample-accurate DAW timeline synchronization!
+            - **NEW VoxLock Link Mode (Zero Sidechain Wiring!):** Put VoxLock on your Lead track (`Mode: Link GUIDE Send`) and on any Dub/Harmony tracks (`Mode: Link DUB Align`). Click `CAPTURE` once to arm all linked tracks together, hit Play -> Stop in your DAW, and every Dub receives the Guide with sample-accurate DAW timeline synchronization (works even across Logic Pro Apple Silicon's out-of-process AUHostingService!).
             - **Drag Aligned WAV Directly onto a DAW Track:** Grab `DRAG WAV -> DAW` and drop the aligned 24-bit vocal straight onto any DAW audio track.
-            - **Built-In `? HOW TO USE` Guide + `HOW_TO_USE_IN_DAW.md`:** Step-by-step routing instructions for FL Studio, Ableton Live, Logic Pro, Reaper, Cubase/Nuendo, and Studio One built right inside the plugin UI and included in both release zips.
-            - Includes all **VoxLock 2.0** features: SmartAlign phrase-island matching, 5 Alignment Rules, Max Timing/Pitch Diff deadbands, SmartPitch Unison vs Harmony tuning, Process Group Link, Undo/Redo, Waveform/Energy/Pitch views, 3 live themes, and GitHub update sniffer.
+            - **Built-In `? HOW TO USE` Guide + `HOW_TO_USE_IN_DAW.md`:** Step-by-step routing instructions for Logic Pro, FL Studio, Ableton Live, Reaper, Cubase/Nuendo, and Studio One built right inside the plugin UI and included in both release zips.
 
             ### Downloads
             - **Windows x64 (VST3 + Standalone):** `VoxLock-Windows-x64-VST3.zip` — unzip and run `install_vst3_windows.bat` as Administrator (or copy `VoxLock.vst3` to `C:\Program Files\Common Files\VST3\`).

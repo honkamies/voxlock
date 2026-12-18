@@ -34,7 +34,8 @@ Uses **1 instance of VoxLock** on your Dub track, reading your Lead vocal throug
 
 #### Logic Pro (macOS Apple Silicon AU)
 1. Insert **VoxLock (AU)** on your **Dub** audio track.
-2. At the top-right of the plugin window header, open the **Side Chain** menu and choose your **Lead Vocal** track (or Lead Bus).
+2. Look at the **top-right corner of Logic Pro's grey plugin window header** (above VoxLock's own interface): click **`Side Chain: None`** → **Audio** → select your **Lead Vocal** track (or Lead Bus).  
+   *(Upgrading from v1.0 / v2.0? Go to **Logic Pro → Settings → Plug-In Manager**, select **VoxLock**, and click **Reset & Rescan Selection** so Logic refreshes the enabled Side Chain bus!)*
 3. Click **`CAPTURE (2-TRK)`** → press Spacebar (Play) → press Spacebar (Stop).
 
 #### Reaper
