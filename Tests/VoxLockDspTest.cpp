@@ -336,14 +336,55 @@ int main()
                    "VoxLockLinkHub negative timeline offset aligned Guide impulse sample-accurately (-400 samples)");
     }
 
-    // TEST 9: GitHub UpdateChecker SemVer comparison
+    // TEST 9: Multi-Clip DAW Timeline Auto-Slot Allocation & Playhead Clip Following
     {
-        assertCond(vox::UpdateChecker::isNewerVersion("v2.2.0", "2.1.0"),  "UpdateChecker: v2.2.0 > 2.1.0");
-        assertCond(vox::UpdateChecker::isNewerVersion("v2.1.1", "2.1.0"),  "UpdateChecker: v2.1.1 > 2.1.0");
-        assertCond(!vox::UpdateChecker::isNewerVersion("v2.1.0", "2.1.0"), "UpdateChecker: v2.1.0 == 2.1.0 (not newer)");
-        assertCond(!vox::UpdateChecker::isNewerVersion("v2.0.0", "2.1.0"), "UpdateChecker: v2.0.0 < 2.1.0");
+        std::array<vox::TimelineRegionSpan, 12> spans {};
+        const int64_t s10 = static_cast<int64_t>(10.0 * sr);
+        const int64_t s20 = static_cast<int64_t>(20.0 * sr);
+        const int64_t s45 = static_cast<int64_t>(45.0 * sr);
+        const int64_t s15 = static_cast<int64_t>(15.0 * sr);
+
+        // First capture (Verse 1: 10s..20s) -> Slot 0
+        const int slotA = vox::chooseSlotIndexForCapture(spans.data(), 12, 0, s10, s10, true);
+        assertCond(slotA == 0, "Multi-clip capture #1 allocated Slot 0 (Verse 1: 10s..20s)");
+        spans[0] = { s10, s10, true };
+
+        // Second capture later in song (Chorus 1: 45s..60s) -> must allocate Slot 1 without overwriting Slot 0!
+        const int slotB = vox::chooseSlotIndexForCapture(spans.data(), 12, 0, s45, s15, true);
+        assertCond(slotB == 1, "Multi-clip capture #2 allocated Slot 1 (Chorus 1: 45s..60s) preserving Slot 0");
+        spans[1] = { s45, s15, true };
+
+        // Re-capturing overlapping Verse 1 (11s..19s) -> updates Slot 0 in-place (>=40% overlap)
+        const int slotRe = vox::chooseSlotIndexForCapture(spans.data(), 12, 1, static_cast<int64_t>(11.0 * sr), static_cast<int64_t>(8.0 * sr), true);
+        assertCond(slotRe == 0, "Re-capturing overlapping Verse 1 reused Slot 0 in-place");
+
+        // DAW playhead jumps back to 12.5s (inside Verse 1) -> selects Slot 0!
+        const int64_t preRoll = static_cast<int64_t>(1.5 * sr);
+        const int matchVerse = vox::findClipIndexForHostSample(spans.data(), 12, static_cast<int64_t>(12.5 * sr), preRoll);
+        assertCond(matchVerse == 0, "DAW playhead jumping back to 12.5s switched to Verse 1 (Slot 0)");
+
+        // DAW playhead moves to 50.0s (inside Chorus 1) -> selects Slot 1!
+        const int matchChorus = vox::findClipIndexForHostSample(spans.data(), 12, static_cast<int64_t>(50.0 * sr), preRoll);
+        assertCond(matchChorus == 1, "DAW playhead moving to 50.0s switched to Chorus 1 (Slot 1)");
+
+        // DAW playhead stopped 0.8s before Verse 1 (9.2s) -> previews upcoming Slot 0 within 1.5s pre-roll!
+        const int matchPre = vox::findClipIndexForHostSample(spans.data(), 12, static_cast<int64_t>(9.2 * sr), preRoll);
+        assertCond(matchPre == 0, "DAW playhead stopped 0.8s before Verse 1 previewed upcoming Slot 0");
+
+        // DAW playhead far away in empty silence (30.0s) -> returns -1 (no spurious jump)
+        const int matchGap = vox::findClipIndexForHostSample(spans.data(), 12, static_cast<int64_t>(30.0 * sr), preRoll);
+        assertCond(matchGap == -1, "DAW playhead in empty gap (30.0s) returned -1 (no spurious clip switch)");
+        (void) s20;
     }
 
-    std::cout << (failures == 0 ? "ALL VOXLOCK 2.1 DSP & LINK TESTS PASSED!\n" : "VOXLOCK 2.1 TESTS FAILED: " + std::to_string(failures) + "\n");
+    // TEST 10: GitHub UpdateChecker SemVer comparison
+    {
+        assertCond(vox::UpdateChecker::isNewerVersion("v2.3.0", "2.2.0"),  "UpdateChecker: v2.3.0 > 2.2.0");
+        assertCond(vox::UpdateChecker::isNewerVersion("v2.2.1", "2.2.0"),  "UpdateChecker: v2.2.1 > 2.2.0");
+        assertCond(!vox::UpdateChecker::isNewerVersion("v2.2.0", "2.2.0"), "UpdateChecker: v2.2.0 == 2.2.0 (not newer)");
+        assertCond(!vox::UpdateChecker::isNewerVersion("v2.1.2", "2.2.0"), "UpdateChecker: v2.1.2 < 2.2.0");
+    }
+
+    std::cout << (failures == 0 ? "ALL VOXLOCK 2.2 DSP, MULTI-CLIP & LINK TESTS PASSED!\n" : "VOXLOCK 2.2 TESTS FAILED: " + std::to_string(failures) + "\n");
     return failures;
 }

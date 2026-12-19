@@ -23,18 +23,18 @@ private:
     void timerCallback() override;
     void updateToolButtonStyles();
     void updateViewModeStyles();
-    void updateSlotButtonStyles();
+    void refreshClipSelector(bool forceRebuild = false);
     void applyThemeSelection(int themeIndex);
     void refreshUpdatePill();
 
     VoxLockAudioProcessor& processor;
     vox::VoxLookAndFeel lookAndFeel;
-    vox::UpdateChecker updateChecker { "2.1.2" };
+    vox::UpdateChecker updateChecker { "2.2.0" };
     vox::UpdateChecker::Status lastUpdateStatus { vox::UpdateChecker::Status::Idle };
     juce::TooltipWindow tooltipWindow { this, 500 };
 
     // Top Header Controls
-    juce::TextButton btnUpdate    { "v2.1.2" };
+    juce::TextButton btnUpdate    { "v2.2.0" };
     juce::TextButton btnPlay      { "PLAY" };
     juce::TextButton btnStop      { "STOP" };
     juce::TextButton btnUndo      { "UNDO" };
@@ -52,10 +52,19 @@ private:
     vox::DragToDawButton dragToDawBtn;
     juce::TextButton btnHowTo     { "? HOW TO USE" };
 
-    // Multi-Dub Stack Tabs, Process Group, Display Modes & Edit Tools
-    std::array<juce::TextButton, VoxLockAudioProcessor::numDubSlots> slotButtons;
-    juce::TextButton btnGroupLink { "GROUP LINK" };
+    // Multi-Clip Timeline Selector, Auto-Follow DAW, Zoom Controls, Display Modes & Edit Tools
+    juce::TextButton btnClipPrev   { "<" };
+    juce::ComboBox   clipBox;
+    juce::TextButton btnClipNext   { ">" };
+    juce::TextButton btnFollowDaw  { "FOLLOW DAW" };
+    juce::TextButton btnGroupLink  { "GROUP LINK" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> groupLinkAttach;
+
+    juce::TextButton btnZoomOut    { "-" };
+    juce::TextButton btnZoomFit    { "1.0x" };
+    juce::TextButton btnZoomIn     { "+" };
+    juce::TextButton btnVZoomOut   { "V-" };
+    juce::TextButton btnVZoomIn    { "V+" };
 
     juce::TextButton btnViewWave   { "WAVEFORM" };
     juce::TextButton btnViewEnergy { "ENERGY" };
@@ -89,10 +98,11 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> auditionModeAttach;
     vox::VoxKnob kAlignMix, kOutGain, kGuideMon;
 
-    // In-Plugin Interactive DAW Guide Overlay (always on top when open)
+    // In-Plugin Interactive DAW Guide Overlay
     vox::HowToGuideOverlay howToOverlay;
 
     juce::Rectangle<int> dawBarRect, signalLedRect, cardTimingRect, cardPitchRect, cardOutputRect, statusBarRect;
+    uint32_t lastClipListRev = 0;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 

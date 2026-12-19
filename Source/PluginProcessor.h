@@ -16,20 +16,40 @@ class VoxLockAudioProcessor : public juce::AudioProcessor,
                               private juce::AudioProcessorValueTreeState::Listener
 {
 public:
-    static constexpr int numDubSlots = 4;
+    // Up to 12 independent DAW Timeline Clips / Dub Slots (each stores its own Guide + Dub + Aligned audio + DAW time range!)
+    static constexpr int numDubSlots = 12;
     static constexpr int maxCaptureSeconds = 60;
 
     struct DubSlotSnapshot
     {
         juce::String label;
+        juce::AudioBuffer<float> guideAudio;
+        vox::AnalysisTrack guideAnalysis;
         juce::AudioBuffer<float> rawDub;
         vox::AnalysisTrack dubAnalysis;
         std::shared_ptr<const vox::AlignmentResult> result;
         std::vector<vox::SyncPoint> syncPoints;
         std::vector<vox::ProtectedRegion> protectedRegions;
         int64_t captureStartHostSample = 0;
+        int64_t captureLengthSamples = 0;
         bool hasCapturedRegion = false;
     };
+
+    // Pure helper for DAW timeline multi-clip matching (defined in vox::AlignmentTypes.h & unit-tested directly!)
+    using TimelineRegionSpan = vox::TimelineRegionSpan;
+
+    static int findClipIndexForHostSample(const TimelineRegionSpan* spans, int count,
+                                          int64_t hostSample, int64_t preRollToleranceSamples) noexcept
+    {
+        return vox::findClipIndexForHostSample(spans, count, hostSample, preRollToleranceSamples);
+    }
+
+    static int chooseSlotIndexForCapture(const TimelineRegionSpan* spans, int count,
+                                         int currentActiveSlot, int64_t newStart, int64_t newLen,
+                                         bool hasHostPos) noexcept
+    {
+        return vox::chooseSlotIndexForCapture(spans, count, currentActiveSlot, newStart, newLen, hasHostPos);
+    }
 
     VoxLockAudioProcessor();
     ~VoxLockAudioProcessor() override;
@@ -73,9 +93,12 @@ public:
     bool isLinkGuideAvailable() const { return vox::VoxLockLinkHub::instance().hasPublishedGuide(); }
     bool isWaitingForHostPlay() const noexcept { return capturing.load(std::memory_order_relaxed) && !captureSawHostPlay.load(std::memory_order_relaxed) && hostPlayheadKnown.load(std::memory_order_relaxed); }
 
-    // Multi-Dub Stack selection (0..3)
+    // Multi-Clip / Dub Stack selection (0..11) + DAW Auto-Follow Clip Switching
     int getActiveDubSlot() const noexcept { return activeDubSlot.load(std::memory_order_relaxed); }
     void setActiveDubSlot(int slotIndex);
+    bool isDawAutoFollowClip() const noexcept { return dawAutoFollowClip.load(std::memory_order_relaxed); }
+    void setDawAutoFollowClip(bool enabled) noexcept { dawAutoFollowClip.store(enabled, std::memory_order_relaxed); }
+    juce::String getClipDisplayName(int slotIndex) const;
 
     // Undo / Redo for parameters, Sync Pins & Protected Regions
     void pushUndoSnapshot();
@@ -123,11 +146,19 @@ public:
     double getActivePlayheadSec() const noexcept;
     double getCurrentSampleRate() const noexcept { return sessionSampleRate.load(std::memory_order_relaxed); }
 
-    // Thread-safe snapshots for UI
+    // Thread-safe snapshots for UI (uses per-clip Guide when available, falling back to shared guideBuffer!)
     juce::CriticalSection& getDataLock() noexcept { return dataLock; }
-    const juce::AudioBuffer<float>& getGuideBufferLocked() const noexcept { return guideBuffer; }
-    const vox::AnalysisTrack& getGuideAnalysisLocked() const noexcept     { return guideAnalysis; }
-    const DubSlotSnapshot& getDubSlotLocked(int idx) const noexcept       { return dubSlots[static_cast<size_t>(juce::jlimit(0, numDubSlots - 1, idx))]; }
+    const juce::AudioBuffer<float>& getGuideBufferLocked() const noexcept
+    {
+        const auto& s = dubSlots[static_cast<size_t>(juce::jlimit(0, numDubSlots - 1, getActiveDubSlot()))];
+        return (s.guideAudio.getNumSamples() > 0) ? s.guideAudio : guideBuffer;
+    }
+    const vox::AnalysisTrack& getGuideAnalysisLocked() const noexcept
+    {
+        const auto& s = dubSlots[static_cast<size_t>(juce::jlimit(0, numDubSlots - 1, getActiveDubSlot()))];
+        return (s.guideAudio.getNumSamples() > 0) ? s.guideAnalysis : guideAnalysis;
+    }
+    const DubSlotSnapshot& getDubSlotLocked(int idx) const noexcept { return dubSlots[static_cast<size_t>(juce::jlimit(0, numDubSlots - 1, idx))]; }
     juce::String getStatusMessage() const;
 
     // Live Input/Output Meters
@@ -152,6 +183,7 @@ private:
     bool loadAudioFileResampled(const juce::File& file, juce::AudioBuffer<float>& dest);
     vox::AlignmentSettings readCurrentSettings(int slotIndex) const;
     void setStatusMessage(const juce::String& msg);
+    static juce::String formatTimestampMmSs(double sec);
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -186,15 +218,13 @@ private:
     std::vector<EditSnapshot> redoStack;
     bool restoringUndo = false;
 
-    // Lock-free playback pointers
+    // Lock-free multi-clip playback pointers
     juce::SpinLock playbackLock;
     std::shared_ptr<const juce::AudioBuffer<float>> playbackGuide;
+    std::array<std::shared_ptr<const juce::AudioBuffer<float>>, numDubSlots> playbackSlotGuide;
     std::array<std::shared_ptr<const juce::AudioBuffer<float>>, numDubSlots> playbackRawDub;
     std::array<std::shared_ptr<const vox::AlignmentResult>, numDubSlots> playbackAligned;
-    std::array<int64_t, numDubSlots> playbackStartHostSample { 0, 0, 0, 0 };
-    std::array<bool, numDubSlots> playbackHasHostRegion { false, false, false, false };
-    int64_t playbackGuideStartHostSample { 0 };
-    bool playbackGuideHasHostRegion { false };
+    std::array<TimelineRegionSpan, numDubSlots> playbackSpans {};
 
     // Pre-allocated audio-thread capture buffers
     juce::AudioBuffer<float> captureGuideBuf;
@@ -232,6 +262,7 @@ private:
     std::atomic<bool> hostPlayheadSynced { false };
     std::atomic<double> hostPlayheadRelSec { -1.0 };
     std::atomic<double> captureRegionOriginSec { 0.0 };
+    std::atomic<bool> dawAutoFollowClip { true };
 
     std::atomic<int> activeDubSlot { 0 };
     std::atomic<int> currentPresetIndex { 0 };
@@ -244,7 +275,7 @@ private:
     std::atomic<float> outLivePeakDb   { -96.0f };
 
     mutable juce::CriticalSection statusLock;
-    juce::String statusMessage { "Ready - Load Demo Vocal, drop WAVs, or click CAPTURE with Sidechain" };
+    juce::String statusMessage { "Ready - Capture clips across your DAW timeline, drop WAVs, or click DEMO" };
 
     juce::AudioFormatManager formatManager;
 

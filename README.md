@@ -1,6 +1,6 @@
-# VoxLock 2.1 — Vocal Time, SmartPitch & Formant Alignment Plugin (Windows VST3 + macOS Apple Silicon AU/VST3)
+# VoxLock 2.2 — Vocal Time, SmartPitch & Formant Alignment Plugin (Windows VST3 + macOS Apple Silicon AU/VST3)
 
-**VoxLock 2.1** is a modern vocal alignment studio plugin built with **C++20 + JUCE 8**, modeled around pro vocal-alignment workflows — with **zero external file uploading required** inside your DAW.
+**VoxLock 2.2** is a modern vocal alignment studio plugin built with **C++20 + JUCE 8**, modeled around pro vocal-alignment workflows — with **zero external file uploading required** inside your DAW.
 
 > **New to VoxLock in your DAW?** Read the step-by-step **[HOW_TO_USE_IN_DAW.md](HOW_TO_USE_IN_DAW.md)** guide (also built right into the plugin via the **`? HOW TO USE`** button!).
 
@@ -14,7 +14,17 @@
 
 ---
 
-## What's New in VoxLock 2.1
+## What's New in VoxLock 2.2
+1. **Multi-Clip DAW Timeline Auto-Follow (`FOLLOW DAW` + 12 Timeline Clip Slots)**
+   - Capture multiple sections across your entire song (Verse 1, Chorus 1, Verse 2, Bridge, etc.) — VoxLock automatically stores each section in its own Clip Slot (`CLIP 1 [0:15-0:34]`, `CLIP 2 [0:48-1:08]`, up to **12 clips**) along with its own Guide, Dub, Aligned audio, and exact DAW timeline range.
+   - With **`FOLLOW DAW`** enabled (on by default), whenever you click, scrub, or jump back in your DAW timeline to an earlier captured clip, **VoxLock automatically switches the displayed waveform to that clip and snaps the gold playhead cursor directly to your DAW position**!
+   - Re-capturing over an existing clip updates that clip in place (no duplicate slots); clicking `<` / `>` or the Clip dropdown lets you browse any captured clip manually.
+2. **Pro Waveform Zoom In/Out & Overview Pan Scrollbar**
+   - Dedicated toolbar buttons right above the waveform: **`-`** (Horizontal Zoom Out), **`FIT` / live `2.4x`** (Reset Zoom), **`+`** (Horizontal Zoom In), **`V-`** / **`V+`** (Vertical Waveform Height Zoom `0.5x–6.0x`).
+   - Interactive **bottom Overview Pan Scrollbar** showing your zoomed window & live gold playhead tick — click or drag to pan smoothly across long captures.
+   - Full mouse & trackpad gestures: **Mouse Wheel** zooms horizontally under cursor, **`Shift + Wheel`** (or trackpad horizontal swipe) pans, **`Ctrl/Cmd + Wheel`** zooms waveform height vertically, and **Double-Click** resets to `FIT`.
+
+## Highlights from VoxLock 2.1
 1. **1-Click DAW Auto-Capture (Auto-Start & Auto-Stop on DAW Play/Stop)**
    - Arm **`CAPTURE`**, press **Play** in your DAW across the vocal section, press **Stop** — VoxLock automatically starts recording with DAW playback, stops the instant your DAW stops, and aligns immediately!
    - Live **`DUB IN` / `GUIDE SC` / `LINK GUIDE`** signal LEDs right next to `CAPTURE` show instantly when both DAW tracks are connected and receiving audio.
@@ -37,8 +47,8 @@
    - `SmartPitch: Unison Only` — locks notes within `±1.85 st` of the Guide while leaving intentional harmonies (3rds, 5ths, octaves) untouched!
    - `SmartPitch: Unison + Tune Harmonies` — locks unison phrases to the Guide AND gently snaps harmony notes to the nearest semitone!
    - Real-cepstrum **Formant Lock** + **Formant Shift (`-12..+12 st`)**.
-4. **Process Group Link + Multi-Dub Stack (`DUB 1–4`) + Undo / Redo**
-   - With **`GROUP LINK`** enabled, any parameter change re-aligns all loaded Dub slots simultaneously.
+4. **Process Group Link + 12-Clip Timeline Stack + Undo / Redo**
+   - With **`GROUP LINK`** enabled, any parameter change re-aligns all loaded clip slots simultaneously.
    - Built-in **`UNDO` / `REDO`** history covers parameter tweaks, Sync Pins, and Protected Areas.
 5. **3 Live Visual Views + Validated Sync Pins + Per-Mode Protected Areas**
    - Switch instantly between **`WAVEFORM`** (with Gold Guide outline superimposed over Aligned Dub), **`ENERGY`** (Guide vs Raw Dub vs Aligned dB contour overlay), and **`PITCH`** (full-focus SmartPitch semitone grid).
@@ -46,7 +56,7 @@
    - Right-click any **Protected Area** to switch between **Protect Timing + Pitch**, **Protect Timing Only**, **Protect Pitch Only**, or **Delete**.
 6. **3 Live Studio Themes + Non-Blocking GitHub Update Sniffer**
    - Switch live between **Dark: Obsidian Neon**, **Light: Arctic White**, and **Dark: Blood Metal** (persisted in DAW session state).
-   - Automatic background check against `honkamies/voxlock` GitHub Releases (`v2.0.0 OK` / `UPDATE vX.Y.Z` one-click pill).
+   - Automatic background check against `honkamies/voxlock` GitHub Releases (`v2.2.0 OK` / `UPDATE vX.Y.Z` one-click pill).
 
 ---
 

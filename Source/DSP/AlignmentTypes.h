@@ -133,4 +133,74 @@ inline float midiToHz(float midi) noexcept
     return 440.0f * std::pow(2.0f, (midi - 69.0f) / 12.0f);
 }
 
+// Pure multi-clip DAW timeline matching helpers (used by VoxLockAudioProcessor & unit-tested directly)
+struct TimelineRegionSpan
+{
+    int64_t startSample = 0;
+    int64_t lengthSamples = 0;
+    bool hasRegion = false;
+};
+
+inline int findClipIndexForHostSample(const TimelineRegionSpan* spans, int count,
+                                      int64_t hostSample, int64_t preRollToleranceSamples) noexcept
+{
+    // Pass 1: exact hit inside [start, start + length)
+    for (int i = 0; i < count; ++i)
+    {
+        if (spans[i].hasRegion && spans[i].lengthSamples > 0
+            && hostSample >= spans[i].startSample
+            && hostSample < spans[i].startSample + spans[i].lengthSamples)
+            return i;
+    }
+    // Pass 2: if stopped/scrubbing slightly before a clip (within preRollToleranceSamples), preview that upcoming clip!
+    int bestUpcoming = -1;
+    int64_t bestDist = preRollToleranceSamples + 1;
+    for (int i = 0; i < count; ++i)
+    {
+        if (spans[i].hasRegion && spans[i].lengthSamples > 0 && hostSample < spans[i].startSample)
+        {
+            const int64_t dist = spans[i].startSample - hostSample;
+            if (dist <= preRollToleranceSamples && dist < bestDist)
+            {
+                bestDist = dist;
+                bestUpcoming = i;
+            }
+        }
+    }
+    return bestUpcoming;
+}
+
+inline int chooseSlotIndexForCapture(const TimelineRegionSpan* spans, int count,
+                                     int currentActiveSlot, int64_t newStart, int64_t newLen,
+                                     bool hasHostPos) noexcept
+{
+    if (!hasHostPos || newLen <= 0)
+        return juce::jlimit(0, count - 1, currentActiveSlot);
+
+    const int64_t newEnd = newStart + newLen;
+    // 1. If this capture overlaps an existing clip by >= 40%, update that clip in-place!
+    for (int i = 0; i < count; ++i)
+    {
+        if (!spans[i].hasRegion || spans[i].lengthSamples <= 0) continue;
+        const int64_t sEnd = spans[i].startSample + spans[i].lengthSamples;
+        const int64_t ovStart = juce::jmax(newStart, spans[i].startSample);
+        const int64_t ovEnd   = juce::jmin(newEnd, sEnd);
+        const int64_t ovLen   = ovEnd - ovStart;
+        const int64_t minLen  = juce::jmin(newLen, spans[i].lengthSamples);
+        if (ovLen > 0 && static_cast<double>(ovLen) >= 0.40 * static_cast<double>(minLen))
+            return i;
+    }
+    // 2. If currently selected slot is empty, use it
+    const int cur = juce::jlimit(0, count - 1, currentActiveSlot);
+    if (!spans[cur].hasRegion && spans[cur].lengthSamples <= 0)
+        return cur;
+    // 3. Otherwise allocate the first unused clip slot so earlier clips are NEVER overwritten!
+    for (int i = 0; i < count; ++i)
+    {
+        if (!spans[i].hasRegion && spans[i].lengthSamples <= 0)
+            return i;
+    }
+    return cur;
+}
+
 } // namespace vox

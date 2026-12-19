@@ -1,4 +1,4 @@
-# VoxLock 2.1 — How to Use Directly Inside Your DAW (No External File Uploads!)
+# VoxLock 2.2 — How to Use Directly Inside Your DAW (No External File Uploads!)
 
 **You NEVER need to export or upload WAV files from outside your DAW.**  
 VoxLock reads tracks directly inside your DAW in **two easy ways** — pick whichever feels fastest in your workflow:
@@ -70,6 +70,18 @@ Use VoxLock's built-in **Cross-Track Link Hub**:
    - The Lead instance automatically broadcasts the Guide vocal (with exact DAW sample timestamp).
    - Every Dub/Harmony instance automatically receives the Guide, syncs sample-accurately to your DAW timeline, and aligns itself!
 5. Press **Play** in your DAW — your entire vocal stack plays back locked tight!
+
+---
+
+## Multi-Clip DAW Timeline Auto-Follow & Waveform Zoom (New in v2.2)
+
+- **Capture Multiple Sections Across Your Song (Up to 12 Clips):**  
+  Capture Verse 1, then move later in your DAW and capture Chorus 1, Verse 2, etc. VoxLock automatically saves each section into its own clip slot (`CLIP 1 [0:15-0:34]`, `CLIP 2 [0:48-1:08]`) without overwriting earlier clips. Re-capturing over an existing clip updates that clip in place.
+- **Jump Back to Any Earlier Clip Automatically (`FOLLOW DAW`):**  
+  Keep **`FOLLOW DAW`** lit green in the toolbar. Whenever you click, scrub, or play back in your DAW to an earlier captured clip, **VoxLock automatically switches its waveform display to that clip and moves the gold playhead cursor to your exact DAW position**!
+- **Zoom In/Out & Pan the Waveform:**
+  - Use the toolbar buttons: **`-`** (Zoom Out), **`FIT`** / live **`2.4x`** (Reset), **`+`** (Zoom In), **`V-`** / **`V+`** (Vertical waveform height zoom).
+  - Use **Mouse Wheel** to zoom horizontally under your cursor, **`Shift + Wheel`** (or horizontal trackpad swipe) or the **bottom Overview Scrollbar** to pan left/right, **`Ctrl/Cmd + Wheel`** to zoom vertically, and **Double-Click** to reset to `FIT`.
 
 ---
 

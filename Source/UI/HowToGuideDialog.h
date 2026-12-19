@@ -97,7 +97,7 @@ public:
         auto hdr = card.reduced(16.0f, 12.0f).removeFromTop(30.0f);
         g.setFont(juce::FontOptions(15.5f, juce::Font::bold));
         g.setColour(Colors::textPrimary());
-        g.drawText("VOXLOCK 2.1  -  IN-DAW CAPTURE & ROUTING GUIDE", hdr.withTrimmedRight(110.0f), juce::Justification::centredLeft);
+        g.drawText("VOXLOCK 2.2  -  IN-DAW CAPTURE & ROUTING GUIDE", hdr.withTrimmedRight(110.0f), juce::Justification::centredLeft);
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -217,16 +217,24 @@ private:
             "     leaving 3rds, 5ths, and octaves completely untouched.\n"
             "   - 'SmartPitch: Unison + Tune Harm.' locks unison notes to the Guide AND gently snaps\n"
             "     harmony notes to the nearest semitone!\n\n"
-            "3. INTERACTIVE WAVEFORM TOOLS:\n"
-            "   - Mouse Wheel: Zoom into consonants/syllables. Double-click: Reset zoom.\n"
+            "3. MULTI-CLIP DAW TIMELINE FOLLOW (UP TO 12 CLIPS PER SONG):\n"
+            "   - Capture Verse 1, Chorus 1, Verse 2, etc. Each new DAW section is saved in its own\n"
+            "     CLIP slot with its exact DAW timestamp (e.g. CLIP 1 [0:15-0:34], CLIP 2 [0:48-1:08]).\n"
+            "   - With FOLLOW DAW enabled (green), clicking or scrubbing back in your DAW timeline\n"
+            "     to any earlier captured clip automatically switches VoxLock to THAT clip's waveform\n"
+            "     and moves the gold playhead cursor right to your DAW position!\n"
+            "   - Re-capturing the same section updates that clip in place instead of duplicating it.\n\n"
+            "4. WAVEFORM ZOOM & PAN CONTROLS:\n"
+            "   - Toolbar buttons: '-' (Zoom Out), 'FIT / 2.4x' (Reset), '+' (Zoom In), 'V-' / 'V+' (Vertical Gain).\n"
+            "   - Mouse Wheel: Zoom horizontally anchored under your cursor.\n"
+            "   - Shift + Wheel (or horizontal trackpad swipe) / Bottom Overview Scrollbar: Pan left & right.\n"
+            "   - Ctrl/Cmd + Wheel: Zoom waveform height vertically. Double-click: Reset zoom to FIT.\n\n"
+            "5. INTERACTIVE GUARDRAIL TOOLS & VISUAL MODES:\n"
             "   - + PIN (or Alt + Drag from Guide to Dub): Force-lock a stubborn transient.\n"
             "     Right-click near a pin to delete it. Red dashed 'X' = conflicting pin.\n"
             "   - + PROTECT (or Shift + Drag): Protect vibrato, riffs, or breaths.\n"
-            "     Right-click inside any Protected Zone to switch Timing+Pitch / Timing Only / Pitch Only!\n\n"
-            "4. VISUAL MODES:\n"
-            "   - WAVEFORM: Shows a thin Gold Guide outline directly on top of the Aligned Dub.\n"
-            "   - ENERGY:   VocAlign-style dB Energy Profile overlay (Gold Guide vs Gray Raw vs Cyan Aligned).\n"
-            "   - PITCH:    Expanded SmartPitch contour with musical note grid.";
+            "     Right-click inside any Protected Zone to switch Timing+Pitch / Timing Only / Pitch Only!\n"
+            "   - WAVEFORM / ENERGY / PITCH: Switch between Guide outline overlay, dB Energy, or Pitch grid.";
     }
 
     int activeTab = 0;

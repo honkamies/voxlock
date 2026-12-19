@@ -22,7 +22,7 @@ public:
         Offline = 4
     };
 
-    explicit UpdateChecker(juce::String currentVer = "2.1.2",
+    explicit UpdateChecker(juce::String currentVer = "2.2.0",
                            juce::String apiUrl = "https://api.github.com/repos/honkamies/voxlock/releases/latest")
         : juce::Thread("VoxLockUpdateSniffer"),
           currentVersion(std::move(currentVer)),

@@ -36,6 +36,44 @@ public:
     }
     DisplayMode getDisplayMode() const noexcept { return displayMode; }
 
+    // Horizontal & Vertical Waveform Zoom Controls (also controllable via buttons, Wheel, Trackpad swipe, Ctrl+Wheel!)
+    void zoomHorizontalBy(double factor)
+    {
+        if (totalDurationSec <= 0.1) return;
+        const double span = juce::jmax(0.05, viewEndSec - viewStartSec);
+        const double playSec = processor.getActivePlayheadSec();
+        const double anchorSec = (playSec >= viewStartSec && playSec <= viewEndSec)
+            ? playSec : (viewStartSec + span * 0.5);
+        const double anchorNorm = (anchorSec - viewStartSec) / span;
+        const double newSpan = juce::jlimit(0.12, totalDurationSec, span * factor);
+
+        viewStartSec = juce::jlimit(0.0, juce::jmax(0.0, totalDurationSec - newSpan), anchorSec - anchorNorm * newSpan);
+        viewEndSec   = juce::jmin(totalDurationSec, viewStartSec + newSpan);
+        repaint();
+    }
+
+    void zoomVerticalBy(float factor)
+    {
+        verticalZoom = juce::jlimit(0.5f, 6.0f, verticalZoom * factor);
+        repaint();
+    }
+
+    void zoomReset()
+    {
+        viewStartSec = 0.0;
+        viewEndSec   = juce::jmax(0.01, totalDurationSec);
+        verticalZoom = 1.0f;
+        repaint();
+    }
+
+    double getHorizontalZoomFactor() const noexcept
+    {
+        const double span = juce::jmax(0.01, viewEndSec - viewStartSec);
+        return (totalDurationSec > 0.05) ? juce::jmax(1.0, totalDurationSec / span) : 1.0;
+    }
+
+    float getVerticalZoomFactor() const noexcept { return verticalZoom; }
+
     void refreshIfNeeded()
     {
         const uint32_t rev = processor.getVisualRevision();
@@ -95,6 +133,8 @@ public:
         auto b = getLocalBounds().reduced(8, 6);
         rulerRect = b.removeFromTop(18);
         b.removeFromTop(4);
+        scrollBarRect = b.removeFromBottom(13);
+        b.removeFromBottom(4);
         contentRect = b;
 
         const int gap = 6;
@@ -263,6 +303,9 @@ public:
             g.fillPath(cap);
         }
 
+        // Interactive Horizontal Overview & Pan Scrollbar at bottom
+        paintPanScrollBar(g, scrollBarRect.toFloat());
+
         // Drag-and-drop highlight overlay
         if (dragHoverActive)
         {
@@ -281,6 +324,15 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (totalDurationSec <= 0.01) return;
+
+        // Check if user clicked/dragged the bottom Horizontal Pan Scrollbar!
+        if (scrollBarRect.toFloat().expanded(0.0f, 3.0f).contains(e.position))
+        {
+            draggingScrollBar = true;
+            panViewToScrollbarX(e.position.x);
+            return;
+        }
+
         const double clickSec = xToSec(e.position.x, rulerRect.toFloat());
 
         if (e.mods.isRightButtonDown())
@@ -337,6 +389,13 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (totalDurationSec <= 0.01) return;
+
+        if (draggingScrollBar)
+        {
+            panViewToScrollbarX(e.position.x);
+            return;
+        }
+
         const double curSec = xToSec(e.position.x, rulerRect.toFloat());
 
         if (draggingPin || draggingProtect)
@@ -353,6 +412,11 @@ public:
 
     void mouseUp(const juce::MouseEvent&) override
     {
+        if (draggingScrollBar)
+        {
+            draggingScrollBar = false;
+            return;
+        }
         if (draggingPin)
         {
             draggingPin = false;
@@ -371,12 +435,31 @@ public:
     {
         if (totalDurationSec <= 0.1) return;
 
+        // Ctrl/Cmd + Wheel = Vertical waveform amplitude zoom!
+        if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+        {
+            zoomVerticalBy(wheel.deltaY > 0.0f ? 1.18f : (1.0f / 1.18f));
+            return;
+        }
+
         const double span = viewEndSec - viewStartSec;
+
+        // Horizontal two-finger trackpad swipe OR Shift + Wheel = Smooth horizontal pan!
+        if (std::abs(wheel.deltaX) > 0.001f || e.mods.isShiftDown())
+        {
+            const double delta = (std::abs(wheel.deltaX) > 0.001f) ? -wheel.deltaX : -wheel.deltaY;
+            const double shiftSec = delta * span * 0.45;
+            viewStartSec = juce::jlimit(0.0, juce::jmax(0.0, totalDurationSec - span), viewStartSec + shiftSec);
+            viewEndSec   = juce::jmin(totalDurationSec, viewStartSec + span);
+            repaint();
+            return;
+        }
+
+        // Default Wheel = Smooth horizontal zoom anchored under mouse cursor!
         const double anchorSec = xToSec(e.position.x, rulerRect.toFloat());
         const double anchorNorm = (anchorSec - viewStartSec) / juce::jmax(1e-4, span);
-
         const double zoomFactor = std::pow(0.84, wheel.deltaY * 3.0);
-        const double newSpan = juce::jlimit(0.25, totalDurationSec, span * zoomFactor);
+        const double newSpan = juce::jlimit(0.12, totalDurationSec, span * zoomFactor);
 
         viewStartSec = juce::jlimit(0.0, juce::jmax(0.0, totalDurationSec - newSpan), anchorSec - anchorNorm * newSpan);
         viewEndSec   = juce::jmin(totalDurationSec, viewStartSec + newSpan);
@@ -385,13 +468,55 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent&) override
     {
-        viewStartSec = 0.0;
-        viewEndSec = totalDurationSec;
-        repaint();
+        zoomReset();
     }
 
 private:
-    static constexpr int numPeakBuckets = 900;
+    static constexpr int numPeakBuckets = 2400;
+
+    void panViewToScrollbarX(float mouseX)
+    {
+        const auto sr = scrollBarRect.toFloat();
+        if (sr.getWidth() < 4.0f || totalDurationSec <= 0.05) return;
+        const double span = juce::jlimit(0.05, totalDurationSec, viewEndSec - viewStartSec);
+        const double norm = juce::jlimit(0.0, 1.0, static_cast<double>(mouseX - sr.getX()) / static_cast<double>(sr.getWidth()));
+        const double centerSec = norm * totalDurationSec;
+        viewStartSec = juce::jlimit(0.0, juce::jmax(0.0, totalDurationSec - span), centerSec - span * 0.5);
+        viewEndSec   = juce::jmin(totalDurationSec, viewStartSec + span);
+        repaint();
+    }
+
+    void paintPanScrollBar(juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        if (r.isEmpty()) return;
+        g.setColour(Colors::bgCanvas());
+        g.fillRoundedRectangle(r, 4.0f);
+        g.setColour(Colors::borderSubtle());
+        g.drawRoundedRectangle(r.reduced(0.5f), 4.0f, 0.8f);
+
+        if (totalDurationSec <= 0.05) return;
+
+        const double n0 = juce::jlimit(0.0, 1.0, viewStartSec / totalDurationSec);
+        const double n1 = juce::jlimit(n0, 1.0, viewEndSec / totalDurationSec);
+        const float tx = r.getX() + static_cast<float>(n0) * r.getWidth();
+        const float tw = juce::jmax(18.0f, static_cast<float>(n1 - n0) * r.getWidth());
+        auto thumb = juce::Rectangle<float>(juce::jmin(tx, r.getRight() - tw), r.getY() + 1.5f, tw, r.getHeight() - 3.0f);
+
+        const bool zoomed = (n1 - n0) < 0.995;
+        g.setColour(zoomed ? Colors::dubCyan().withAlpha(0.45f) : Colors::borderBright().withAlpha(0.45f));
+        g.fillRoundedRectangle(thumb, 3.0f);
+        g.setColour(zoomed ? Colors::dubCyan().withAlpha(0.90f) : Colors::borderBright());
+        g.drawRoundedRectangle(thumb, 3.0f, 0.9f);
+
+        // Playhead indicator tick on overview bar
+        const double playSec = processor.getActivePlayheadSec();
+        if (playSec >= 0.0 && playSec <= totalDurationSec)
+        {
+            const float px = r.getX() + static_cast<float>(playSec / totalDurationSec) * r.getWidth();
+            g.setColour(Colors::guideGold());
+            g.drawVerticalLine(static_cast<int>(px), r.getY() + 1.0f, r.getBottom() - 1.0f);
+        }
+    }
 
     int findProtectedRegionAt(double sec) const noexcept
     {
@@ -439,17 +564,19 @@ private:
     {
         const juce::ScopedLock sl(processor.getDataLock());
         const double sr = juce::jmax(8000.0, processor.getCurrentSampleRate());
+        const int activeSlotIdx = processor.getActiveDubSlot();
         const auto& gBuf = processor.getGuideBufferLocked();
         const auto& gAn  = processor.getGuideAnalysisLocked();
-        const auto& slot = processor.getDubSlotLocked(processor.getActiveDubSlot());
+        const auto& slot = processor.getDubSlotLocked(activeSlotIdx);
 
         const int maxSamples = juce::jmax(gBuf.getNumSamples(), slot.rawDub.getNumSamples());
         const double newDur = static_cast<double>(maxSamples) / sr;
-        if (std::abs(newDur - totalDurationSec) > 0.05 || viewEndSec <= 0.01)
+        if (activeSlotIdx != cachedSlotIndex || std::abs(newDur - totalDurationSec) > 0.05 || viewEndSec <= 0.01)
         {
+            cachedSlotIndex = activeSlotIdx;
             totalDurationSec = newDur;
             viewStartSec = 0.0;
-            viewEndSec = totalDurationSec;
+            viewEndSec = juce::jmax(0.01, totalDurationSec);
         }
 
         buildPeaks(gBuf, guidePeaks);
@@ -578,7 +705,7 @@ private:
             const double sec = viewStartSec + normX * (viewEndSec - viewStartSec);
             const int idx = juce::jlimit(0, static_cast<int>(peaks.size()) - 1,
                                          static_cast<int>((sec / totalDurationSec) * static_cast<double>(peaks.size())));
-            const float amp = juce::jlimit(0.0f, 1.0f, peaks[static_cast<size_t>(idx)]);
+            const float amp = juce::jlimit(0.0f, 1.0f, peaks[static_cast<size_t>(idx)] * verticalZoom);
             const float x = r.getX() + normX * r.getWidth();
             const float yTop = midY - amp * halfH;
 
@@ -592,7 +719,7 @@ private:
             const double sec = viewStartSec + normX * (viewEndSec - viewStartSec);
             const int idx = juce::jlimit(0, static_cast<int>(peaks.size()) - 1,
                                          static_cast<int>((sec / totalDurationSec) * static_cast<double>(peaks.size())));
-            const float amp = juce::jlimit(0.0f, 1.0f, peaks[static_cast<size_t>(idx)]);
+            const float amp = juce::jlimit(0.0f, 1.0f, peaks[static_cast<size_t>(idx)] * verticalZoom);
             const float x = r.getX() + normX * r.getWidth();
             fillPath.lineTo(x, midY + amp * halfH);
         }
@@ -626,7 +753,7 @@ private:
             const double sec = viewStartSec + normX * (viewEndSec - viewStartSec);
             const int idx = juce::jlimit(0, static_cast<int>(peaks.size()) - 1,
                                          static_cast<int>((sec / totalDurationSec) * static_cast<double>(peaks.size())));
-            const float amp = juce::jlimit(0.0f, 1.0f, peaks[static_cast<size_t>(idx)]);
+            const float amp = juce::jlimit(0.0f, 1.0f, peaks[static_cast<size_t>(idx)] * verticalZoom);
             const float x = r.getX() + normX * r.getWidth();
             const float yt = midY - amp * halfH;
             const float yb = midY + amp * halfH;
@@ -887,12 +1014,14 @@ private:
     DisplayMode displayMode = DisplayMode::Waveform;
     uint32_t cachedRevision = 0;
 
-    juce::Rectangle<int> rulerRect, contentRect, guideRect, dubRect, pitchRect, energyRect;
+    juce::Rectangle<int> rulerRect, scrollBarRect, contentRect, guideRect, dubRect, pitchRect, energyRect;
 
     double totalDurationSec = 0.0;
     double viewStartSec = 0.0;
     double viewEndSec = 1.0;
     double cachedHopSec = 0.01;
+    float  verticalZoom = 1.0f;
+    int    cachedSlotIndex = -1;
 
     std::vector<float> guidePeaks, rawDubPeaks, alignedPeaks;
     std::vector<float> cachedGuidePitch, cachedDubPitch, cachedAlignedPitch;
@@ -901,6 +1030,7 @@ private:
     std::vector<SyncPoint> cachedSyncPins;
     std::vector<ProtectedRegion> cachedProtected;
 
+    bool draggingScrollBar = false;
     bool draggingPin = false;
     bool draggingProtect = false;
     double dragStartSec = 0.0;

@@ -62,7 +62,7 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     };
     addAndMakeVisible(btnLoadGuide);
 
-    btnLoadDub.setTooltip("Optional: Load a Dub vocal WAV/AIFF/FLAC file from disk into the active slot");
+    btnLoadDub.setTooltip("Optional: Load a Dub vocal WAV/AIFF/FLAC file from disk into the active clip slot");
     btnLoadDub.onClick = [this]()
     {
         fileChooser = std::make_unique<juce::FileChooser>("Select Dub Vocal Audio", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
@@ -75,7 +75,7 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     };
     addAndMakeVisible(btnLoadDub);
 
-    btnDemoVocal.setTooltip("Load built-in Guide + Unison Dub (Slot 1) + Harmony Dub (Slot 2) to audition SmartAlign & SmartPitch");
+    btnDemoVocal.setTooltip("Load built-in Guide + Unison Dub (Clip 1) + Harmony Dub (Clip 2) to audition SmartAlign & SmartPitch");
     btnDemoVocal.onClick = [this]() { processor.loadDemoVocalTakes(); };
     addAndMakeVisible(btnDemoVocal);
 
@@ -128,13 +128,13 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     };
     addAndMakeVisible(linkRoleBox);
 
-    btnCapture.setTooltip("Arm DAW Capture: Press PLAY in DAW to start recording, press STOP in DAW to auto-stop & align immediately! In Link mode, arms ALL linked instances together.");
+    btnCapture.setTooltip("Arm DAW Capture: Press PLAY in DAW to start recording, press STOP in DAW to auto-stop & align! Capturing a new timeline section automatically creates a new Clip slot without overwriting earlier clips.");
     btnCapture.onClick = [this]() { processor.toggleCapture(true); };
     addAndMakeVisible(btnCapture);
 
     addAndMakeVisible(dragToDawBtn);
 
-    btnHowTo.setTooltip("Open built-in DAW Sidechain & VoxLock Link setup guide (FL Studio, Ableton, Logic, Reaper, Cubase, Studio One)");
+    btnHowTo.setTooltip("Open built-in DAW Sidechain & VoxLock Link setup guide (Logic Pro, FL Studio, Ableton, Reaper, Cubase, Studio One)");
     btnHowTo.onClick = [this]()
     {
         howToOverlay.setVisible(true);
@@ -142,28 +142,60 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
     };
     addAndMakeVisible(btnHowTo);
 
-    // Multi-Dub Stack Tabs
-    const char* slotLabels[VoxLockAudioProcessor::numDubSlots] = {
-        "DUB 1  Unison", "DUB 2  Harm/R", "DUB 3  Stack 3", "DUB 4  Stack 4"
-    };
-    for (int i = 0; i < VoxLockAudioProcessor::numDubSlots; ++i)
+    // Multi-Clip Timeline Selector (< CLIP 1 [0:15-0:34] >) + Auto-Follow DAW
+    btnClipPrev.setTooltip("Previous Clip slot");
+    btnClipPrev.onClick = [this]()
     {
-        auto& btn = slotButtons[static_cast<size_t>(i)];
-        btn.setButtonText(slotLabels[i]);
-        btn.onClick = [this, i]()
-        {
-            processor.setActiveDubSlot(i);
-            updateSlotButtonStyles();
-        };
-        addAndMakeVisible(btn);
-    }
+        const int cur = processor.getActiveDubSlot();
+        processor.setActiveDubSlot((cur + VoxLockAudioProcessor::numDubSlots - 1) % VoxLockAudioProcessor::numDubSlots);
+        refreshClipSelector(false);
+    };
+    addAndMakeVisible(btnClipPrev);
+
+    clipBox.setTooltip("Captured DAW Timeline Clips (1-12). With FOLLOW DAW ON, moving the DAW playhead back/forward automatically displays the waveform of that clip!");
+    clipBox.onChange = [this]()
+    {
+        const int idx = clipBox.getSelectedId() - 1;
+        if (idx >= 0 && idx < VoxLockAudioProcessor::numDubSlots)
+            processor.setActiveDubSlot(idx);
+    };
+    addAndMakeVisible(clipBox);
+
+    btnClipNext.setTooltip("Next Clip slot");
+    btnClipNext.onClick = [this]()
+    {
+        const int cur = processor.getActiveDubSlot();
+        processor.setActiveDubSlot((cur + 1) % VoxLockAudioProcessor::numDubSlots);
+        refreshClipSelector(false);
+    };
+    addAndMakeVisible(btnClipNext);
+
+    btnFollowDaw.setClickingTogglesState(true);
+    btnFollowDaw.setToggleState(processor.isDawAutoFollowClip(), juce::dontSendNotification);
+    btnFollowDaw.setTooltip("FOLLOW DAW: When ON, going back or forward in your DAW timeline automatically switches the waveform display and cursor to that clip!");
+    btnFollowDaw.onClick = [this]() { processor.setDawAutoFollowClip(btnFollowDaw.getToggleState()); };
+    addAndMakeVisible(btnFollowDaw);
 
     // Process Group Link Toggle
     btnGroupLink.setClickingTogglesState(true);
-    btnGroupLink.setTooltip("Process Group: when ON, alignment tweaks re-align all loaded Dub slots (Dub 1-4) simultaneously");
+    btnGroupLink.setTooltip("Process Group: when ON, alignment tweaks re-align all loaded Clips simultaneously");
     addAndMakeVisible(btnGroupLink);
     groupLinkAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor.getAPVTS(), vox::ParamID::groupLink, btnGroupLink);
+
+    // Visible Waveform Zoom Controls (- / 1.0x FIT / + / V- / V+)
+    btnZoomOut.setTooltip("Zoom Waveform Out horizontally (or Mouse Wheel down)");
+    btnZoomOut.onClick = [this]() { waveformView.zoomHorizontalBy(1.55); };
+    btnZoomFit.setTooltip("Reset Zoom to Fit full clip (or Double-Click waveform)");
+    btnZoomFit.onClick = [this]() { waveformView.zoomReset(); };
+    btnZoomIn.setTooltip("Zoom Waveform In horizontally around playhead (or Mouse Wheel up)");
+    btnZoomIn.onClick = [this]() { waveformView.zoomHorizontalBy(1.0 / 1.55); };
+    btnVZoomOut.setTooltip("Decrease vertical waveform display gain (or Ctrl/Cmd + Wheel down)");
+    btnVZoomOut.onClick = [this]() { waveformView.zoomVerticalBy(1.0f / 1.35f); };
+    btnVZoomIn.setTooltip("Boost vertical waveform display gain for quiet vocals (or Ctrl/Cmd + Wheel up)");
+    btnVZoomIn.onClick = [this]() { waveformView.zoomVerticalBy(1.35f); };
+    for (auto* b : { &btnZoomOut, &btnZoomFit, &btnZoomIn, &btnVZoomOut, &btnVZoomIn })
+        addAndMakeVisible(b);
 
     // Display Mode Switcher
     btnViewWave.onClick   = [this]() { waveformView.setDisplayMode(vox::WaveformAlignView::DisplayMode::Waveform); updateViewModeStyles(); };
@@ -225,15 +257,15 @@ VoxLockAudioProcessorEditor::VoxLockAudioProcessorEditor(VoxLockAudioProcessor& 
                      &kAlignMix, &kOutGain, &kGuideMon })
         addAndMakeVisible(k);
 
-    // Interactive DAW How-To Overlay (added last so it renders on top when visible)
     addChildComponent(howToOverlay);
 
+    refreshClipSelector(true);
     applyThemeSelection(processor.getSelectedThemeIndex());
     refreshUpdatePill();
     updateChecker.checkAsync();
 
     setResizable(true, true);
-    setResizeLimits(1160, 720, 1850, 1180);
+    setResizeLimits(1180, 720, 1850, 1180);
     setSize(1340, 825);
 
     startTimerHz(60);
@@ -243,6 +275,21 @@ VoxLockAudioProcessorEditor::~VoxLockAudioProcessorEditor()
 {
     stopTimer();
     setLookAndFeel(nullptr);
+}
+
+void VoxLockAudioProcessorEditor::refreshClipSelector(bool forceRebuild)
+{
+    const uint32_t rev = processor.getVisualRevision();
+    if (forceRebuild || rev != lastClipListRev)
+    {
+        lastClipListRev = rev;
+        clipBox.clear(juce::dontSendNotification);
+        for (int i = 0; i < VoxLockAudioProcessor::numDubSlots; ++i)
+            clipBox.addItem(processor.getClipDisplayName(i), i + 1);
+    }
+    const int activeId = processor.getActiveDubSlot() + 1;
+    if (clipBox.getSelectedId() != activeId)
+        clipBox.setSelectedId(activeId, juce::dontSendNotification);
 }
 
 void VoxLockAudioProcessorEditor::applyThemeSelection(int themeIndex)
@@ -263,7 +310,8 @@ void VoxLockAudioProcessorEditor::applyThemeSelection(int themeIndex)
 
     styleAccentToggle(btnSmartAlign,      vox::Colors::dubCyan());
     styleAccentToggle(btnFormantPreserve, vox::Colors::pitchViolet());
-    styleAccentToggle(btnGroupLink,       vox::Colors::protectGreen());
+    styleAccentToggle(btnFollowDaw,       vox::Colors::protectGreen());
+    styleAccentToggle(btnGroupLink,       vox::Colors::dubCyan());
 
     btnDemoVocal.setColour(juce::TextButton::buttonColourId,  vox::Colors::guideGold().withAlpha(isLight ? 0.16f : 0.20f));
     btnDemoVocal.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::guideGold().darker(0.25f) : vox::Colors::guideGold().brighter(0.22f));
@@ -271,7 +319,9 @@ void VoxLockAudioProcessorEditor::applyThemeSelection(int themeIndex)
     btnHowTo.setColour(juce::TextButton::buttonColourId,  vox::Colors::guideGold().withAlpha(isLight ? 0.18f : 0.24f));
     btnHowTo.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::guideGold().darker(0.28f) : vox::Colors::guideGold().brighter(0.25f));
 
-    for (auto* b : { &btnLoadGuide, &btnLoadDub, &btnExportWav, &btnStop, &btnUndo, &btnRedo, &btnClearPins, &btnClearProtect })
+    for (auto* b : { &btnLoadGuide, &btnLoadDub, &btnExportWav, &btnStop, &btnUndo, &btnRedo,
+                     &btnClipPrev, &btnClipNext, &btnZoomOut, &btnZoomFit, &btnZoomIn, &btnVZoomOut, &btnVZoomIn,
+                     &btnClearPins, &btnClearProtect })
     {
         b->setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
         b->setColour(juce::TextButton::textColourOffId, vox::Colors::textPrimary());
@@ -283,7 +333,6 @@ void VoxLockAudioProcessorEditor::applyThemeSelection(int themeIndex)
         k->refreshTheme();
 
     howToOverlay.refreshTheme();
-    updateSlotButtonStyles();
     updateViewModeStyles();
     updateToolButtonStyles();
     refreshUpdatePill();
@@ -304,35 +353,21 @@ void VoxLockAudioProcessorEditor::refreshUpdatePill()
     }
     else if (st == vox::UpdateChecker::Status::UpToDate)
     {
-        btnUpdate.setButtonText("v2.1.2 OK");
+        btnUpdate.setButtonText("v2.2.0 OK");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::protectGreen().withAlpha(isLight ? 0.15f : 0.18f));
         btnUpdate.setColour(juce::TextButton::textColourOffId, isLight ? vox::Colors::protectGreen().darker(0.22f) : vox::Colors::protectGreen().brighter(0.20f));
     }
     else if (st == vox::UpdateChecker::Status::Checking)
     {
-        btnUpdate.setButtonText("v2.1.2 ...");
+        btnUpdate.setButtonText("v2.2.0 ...");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
         btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textMuted());
     }
     else
     {
-        btnUpdate.setButtonText("v2.1.2");
+        btnUpdate.setButtonText("v2.2.0");
         btnUpdate.setColour(juce::TextButton::buttonColourId,  vox::Colors::bgPanelLight());
         btnUpdate.setColour(juce::TextButton::textColourOffId, vox::Colors::textDim());
-    }
-}
-
-void VoxLockAudioProcessorEditor::updateSlotButtonStyles()
-{
-    const int active = processor.getActiveDubSlot();
-    const bool isLight = vox::currentTheme().isLight;
-    for (int i = 0; i < VoxLockAudioProcessor::numDubSlots; ++i)
-    {
-        auto& b = slotButtons[static_cast<size_t>(i)];
-        const bool on = (i == active);
-        b.setToggleState(on, juce::dontSendNotification);
-        b.setColour(juce::TextButton::buttonColourId,  on ? vox::Colors::dubCyan().withAlpha(isLight ? 0.18f : 0.22f) : vox::Colors::bgPanel());
-        b.setColour(juce::TextButton::textColourOffId, on ? (isLight ? vox::Colors::dubCyan().darker(0.20f) : vox::Colors::dubCyan().brighter(0.2f)) : vox::Colors::textMuted());
     }
 }
 
@@ -392,7 +427,7 @@ void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("LOCK", logo.withTrimmedLeft(43.0f).withWidth(60.0f).withHeight(27.0f), juce::Justification::centredLeft);
     g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
     g.setColour(vox::Colors::guideGold());
-    g.drawText("2.1", logo.withTrimmedLeft(102.0f).withHeight(27.0f), juce::Justification::centredLeft);
+    g.drawText("2.2", logo.withTrimmedLeft(102.0f).withHeight(27.0f), juce::Justification::centredLeft);
 
     g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
     g.setColour(vox::Colors::textMuted());
@@ -405,7 +440,7 @@ void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(vox::Colors::borderSubtle());
     g.drawHorizontalLine(static_cast<int>(dBar.getBottom()) - 1, 0.0f, b.getWidth());
 
-    // Paint Live Signal & Link Status LED Pill inside signalLedRect
+    // Live Signal & Link Status LED Pill
     {
         auto lr = signalLedRect.toFloat();
         g.setColour(vox::Colors::bgCanvas());
@@ -438,7 +473,7 @@ void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
         };
 
         auto leftHalf = lr.reduced(4.0f, 1.0f);
-        auto rightHalf = leftHalf.removeFromRight(leftHalf.getWidth() * 0.56f);
+        auto rightHalf = leftHalf.removeFromRight(leftHalf.getWidth() * 0.62f);
 
         if (role == vox::LinkRole::GuideSend)
         {
@@ -451,7 +486,7 @@ void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
             drawLedPill(rightHalf, hubReady ? vox::Colors::protectGreen() : vox::Colors::guideGold(),
                         hubReady ? "LINK GUIDE: READY" : "WAIT FOR GUIDE SEND", hubReady);
         }
-        else // Sidechain (2-Track)
+        else
         {
             drawLedPill(leftHalf, vox::Colors::dubCyan(), dubHot ? "DUB IN: LIVE" : "DUB IN", dubHot);
             if (guideHot)
@@ -489,7 +524,6 @@ void VoxLockAudioProcessorEditor::paint(juce::Graphics& g)
     drawCard(cardPitchRect,  "SMARTPITCH & FORMANT", "Auto Unison/Harmony Split & Vocal Tract Lock", vox::Colors::pitchViolet());
     drawCard(cardOutputRect, "OUTPUT & AUDITION",    "Mix, Monitoring & Live Alignment Telemetry",   vox::Colors::guideGold());
 
-    // Alignment Statistics Badge inside Card 3
     vox::AlignmentStats stats {};
     {
         const juce::ScopedLock sl(processor.getDataLock());
@@ -547,7 +581,7 @@ void VoxLockAudioProcessorEditor::resized()
 
     // 1. Top Header Bar (54 px)
     auto hdr = area.removeFromTop(54).reduced(10, 11);
-    hdr.removeFromLeft(168); // Brand logo space
+    hdr.removeFromLeft(168);
 
     btnUpdate.setBounds(hdr.removeFromLeft(80).reduced(2, 1));
     hdr.removeFromLeft(8);
@@ -557,7 +591,6 @@ void VoxLockAudioProcessorEditor::resized()
     btnUndo.setBounds(hdr.removeFromLeft(54).reduced(2, 1));
     btnRedo.setBounds(hdr.removeFromLeft(54).reduced(2, 1));
 
-    // Right side of header: Theme, Presets, File I/O
     themeBox.setBounds(hdr.removeFromRight(154).reduced(2, 1));
     presetBox.setBounds(hdr.removeFromRight(192).reduced(2, 1));
     hdr.removeFromRight(6);
@@ -580,7 +613,7 @@ void VoxLockAudioProcessorEditor::resized()
         dragToDawBtn.setBounds(d.removeFromRight(136).reduced(2, 0));
         d.removeFromRight(10);
 
-        signalLedRect = d.removeFromLeft(juce::jmin(350, d.getWidth()));
+        signalLedRect = d.removeFromLeft(juce::jmin(360, d.getWidth()));
     }
 
     // Bottom Status Bar (24 px)
@@ -589,25 +622,36 @@ void VoxLockAudioProcessorEditor::resized()
     // Main Content Area
     auto body = area.reduced(10, 7);
 
-    // 3. Multi-Dub Stack Tabs, Group Link, Display Modes & Edit Tool Strip (28 px)
+    // 3. Multi-Clip Selector, FOLLOW DAW, Zoom Buttons, Display Modes & Edit Tools Strip (28 px)
     auto strip = body.removeFromTop(28);
-    for (int i = 0; i < VoxLockAudioProcessor::numDubSlots; ++i)
-        slotButtons[static_cast<size_t>(i)].setBounds(strip.removeFromLeft(104).reduced(2, 1));
-
+    btnClipPrev.setBounds(strip.removeFromLeft(24).reduced(1, 1));
+    clipBox.setBounds(strip.removeFromLeft(190).reduced(2, 1));
+    btnClipNext.setBounds(strip.removeFromLeft(24).reduced(1, 1));
     strip.removeFromLeft(4);
-    btnGroupLink.setBounds(strip.removeFromLeft(88).reduced(2, 1));
+    btnFollowDaw.setBounds(strip.removeFromLeft(90).reduced(2, 1));
+    btnGroupLink.setBounds(strip.removeFromLeft(84).reduced(2, 1));
+    strip.removeFromLeft(8);
 
-    btnClearProtect.setBounds(strip.removeFromRight(76).reduced(2, 1));
-    btnClearPins.setBounds(strip.removeFromRight(68).reduced(2, 1));
+    // Visible Waveform Zoom Controls (- / FIT / + / V- / V+)
+    btnZoomOut.setBounds(strip.removeFromLeft(28).reduced(1, 1));
+    btnZoomFit.setBounds(strip.removeFromLeft(46).reduced(1, 1));
+    btnZoomIn.setBounds(strip.removeFromLeft(28).reduced(1, 1));
+    strip.removeFromLeft(6);
+    btnVZoomOut.setBounds(strip.removeFromLeft(36).reduced(1, 1));
+    btnVZoomIn.setBounds(strip.removeFromLeft(36).reduced(1, 1));
+
+    // Right side: Edit tools & View Switcher
+    btnClearProtect.setBounds(strip.removeFromRight(72).reduced(2, 1));
+    btnClearPins.setBounds(strip.removeFromRight(64).reduced(2, 1));
     strip.removeFromRight(4);
-    btnToolProtect.setBounds(strip.removeFromRight(78).reduced(2, 1));
-    btnToolSyncPin.setBounds(strip.removeFromRight(58).reduced(2, 1));
-    btnToolPlayhead.setBounds(strip.removeFromRight(58).reduced(2, 1));
-    strip.removeFromRight(10);
+    btnToolProtect.setBounds(strip.removeFromRight(74).reduced(2, 1));
+    btnToolSyncPin.setBounds(strip.removeFromRight(54).reduced(2, 1));
+    btnToolPlayhead.setBounds(strip.removeFromRight(54).reduced(2, 1));
+    strip.removeFromRight(8);
 
-    btnViewPitch.setBounds(strip.removeFromRight(56).reduced(2, 1));
-    btnViewEnergy.setBounds(strip.removeFromRight(64).reduced(2, 1));
-    btnViewWave.setBounds(strip.removeFromRight(78).reduced(2, 1));
+    btnViewPitch.setBounds(strip.removeFromRight(52).reduced(2, 1));
+    btnViewEnergy.setBounds(strip.removeFromRight(60).reduced(2, 1));
+    btnViewWave.setBounds(strip.removeFromRight(74).reduced(2, 1));
 
     body.removeFromTop(6);
 
@@ -618,7 +662,6 @@ void VoxLockAudioProcessorEditor::resized()
     // 5. Centerpiece Multi-Lane Visualizer
     waveformView.setBounds(body);
 
-    // Layout 3 Control Deck Cards
     const int gap = 10;
     const int availW = deck.getWidth() - gap * 2;
     const int wTiming = static_cast<int>(availW * 0.35f);
@@ -712,6 +755,14 @@ void VoxLockAudioProcessorEditor::timerCallback()
 
     btnUndo.setEnabled(processor.canUndo());
     btnRedo.setEnabled(processor.canRedo());
+
+    // Live Zoom readout on the FIT button (e.g. "1.0x" or "4.2x")
+    const double hz = waveformView.getHorizontalZoomFactor();
+    const juce::String zTxt = (hz < 1.05) ? "FIT" : (juce::String(hz, 1) + "x");
+    if (btnZoomFit.getButtonText() != zTxt)
+        btnZoomFit.setButtonText(zTxt);
+
+    refreshClipSelector(false);
 
     const auto upStatus = updateChecker.getStatus();
     if (upStatus != lastUpdateStatus)

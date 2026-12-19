@@ -113,13 +113,15 @@ jobs:
         with:
           name: "VoxLock ${{ github.ref_name }}"
           body: |
-            ## VoxLock 2.1.2 — 60 FPS DAW-Synced Playhead + Logic Pro AU Sidechain + Auto-Capture + Cross-Track Link
+            ## VoxLock 2.2 — Multi-Clip DAW Timeline Auto-Follow + Interactive Waveform Zoom & Pan
 
-            ### What's New in v2.1.2
-            - **Lockstep 60 FPS DAW Timeline Playhead Sync (`DAW SYNC`):** When you play, scrub, or capture in your DAW (Logic Pro, Ableton, FL Studio, Reaper, Cubase, Studio One), VoxLock's playhead cursor moves at the **exact same time and exact same place** as your DAW timeline — complete with real DAW timestamps on the ruler and smooth auto-follow when zoomed in!
-            - **Seamless DAW / Plugin Transport Handoff:** Starting DAW playback automatically hands off from internal plugin audition with zero double-audio.
-            - **Logic Pro AU Sidechain Fixed:** Secondary `Sidechain` bus enabled by default so Logic Pro immediately displays the top-right `Side Chain:` menu.
-            - **Auto-Start & Auto-Stop Capture + VoxLock Link Mode + Live Signal LEDs + Drag WAV to DAW + Built-in `? HOW TO USE` Guide.**
+            ### What's New in v2.2.0
+            - **Multi-Clip DAW Timeline Auto-Follow (`FOLLOW DAW`):** Capture up to **12 separate song sections/clips** (Verse 1, Chorus 1, Verse 2, Chorus 2, Bridge...) without ever overwriting earlier clips! Each clip stores its own Guide + Dub + Aligned waveform and exact DAW timeline range. When you click, scrub, or play back to an earlier clip in your DAW, VoxLock **automatically switches to that clip's waveform**, moves the 60 FPS cursor to the exact position inside that clip, and plays back every aligned clip seamlessly across your song!
+            - **Visible Waveform Zoom & Pan Controls:**
+              - On-screen **`-`** / **`FIT`** / **`+`** horizontal zoom buttons (plus Mouse Wheel zoom anchored under cursor & two-finger trackpad pan / `Shift + Wheel`).
+              - On-screen **`V-`** / **`V+`** vertical waveform display gain (`0.5x–6.0x`, or `Ctrl/Cmd + Wheel`) for inspecting quiet vocal takes & breaths.
+              - Interactive **Horizontal Overview & Pan Scrollbar** along the bottom of the waveform view (click/drag to pan when zoomed in, with live playhead marker).
+            - Includes all v2.1 features: Logic Pro AU Sidechain fix, Auto-Start/Auto-Stop DAW capture, Zero-Sidechain **VoxLock Link Mode**, Live Signal LEDs, `DRAG WAV -> DAW`, and built-in `? HOW TO USE` guide.
 
             ### Downloads
             - **Windows x64 (VST3 + Standalone):** `VoxLock-Windows-x64-VST3.zip` — unzip and run `install_vst3_windows.bat` as Administrator (or copy `VoxLock.vst3` to `C:\Program Files\Common Files\VST3\`).
